@@ -37,8 +37,9 @@ describe("Comida por días", () => {
   test("se puede anotar en ayer sin tocar lo de hoy", async () => {
     await app.pagina.click('[data-dia-comida="ayer"]');
     await app.pagina.waitForTimeout(150);
-    assert.match(await app.pagina.textContent("#screen-comida h2"), /Proteína de ayer/);
+    assert.match(await app.pagina.textContent("#screen-comida h2"), /Comidas de ayer/);
 
+    await app.pagina.click("#dCatalogo summary");
     await app.pagina.fill("#buscarAlimento", "huevo");
     await app.pagina.waitForTimeout(150);
     await app.pagina.click("[data-alimento]");
@@ -63,7 +64,7 @@ describe("Comida por días", () => {
     await app.pagina.click('[data-dia-comida="ayer"]');
     await app.pagina.click('[data-screen="hoy"]');
     await app.pagina.click('[data-screen="comida"]');
-    assert.match(await app.pagina.textContent("#screen-comida h2"), /Proteína de hoy/);
+    assert.match(await app.pagina.textContent("#screen-comida h2"), /Comidas de hoy/);
   });
 
   test("sin nada apuntado no enseña la gráfica vacía", async () => {

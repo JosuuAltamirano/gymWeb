@@ -10,6 +10,8 @@ describe("Contador de comida", () => {
     app = await abrirApp("2026-11-24T09:00:00");
     await app.pagina.click('[data-screen="comida"]');
     await app.pagina.waitForSelector("#screen-comida.active");
+    await app.pagina.click("#dCatalogo summary");   // el catálogo, para lo que no es del plan
+    await app.pagina.waitForTimeout(150);
   });
   after(async () => { await app.cerrar(); });
 
@@ -17,7 +19,7 @@ describe("Contador de comida", () => {
     await app.pagina.click('[data-alimento="pollo"]'); // 150 g: 35 g, 175 kcal
     await app.pagina.waitForTimeout(300);
     const texto = await app.pagina.textContent("#screen-comida");
-    assert.match(texto, /35 \/ 130 g/);
+    assert.match(texto, /35 g de 135/);
     assert.match(texto, /175 kcal/);
   });
 
@@ -53,6 +55,7 @@ describe("Contador de comida", () => {
   test("la corrección sobrevive a recargar y se puede deshacer", async () => {
     await app.recargar();
     await app.pagina.click('[data-screen="comida"]');
+    await app.pagina.click("#dCatalogo summary");
     await app.pagina.waitForSelector("#listaAlimentos");
     let valor = await app.pagina.evaluate(() =>
       Datos.catalogo().find((a) => a.id === "yogur_griego").proteina_g);
@@ -83,7 +86,7 @@ describe("Contador de comida", () => {
     await app.pagina.click(".item-x");
     await app.pagina.waitForTimeout(300);
     const texto = await app.pagina.textContent("#screen-comida");
-    assert.match(texto, /0 \/ 130 g/);
+    assert.match(texto, /0 g de 135/);
     assert.match(texto, /0 kcal/);
   });
 
@@ -96,7 +99,7 @@ describe("Contador de comida", () => {
     await app.pagina.click("#mGuardar");
     await app.pagina.waitForTimeout(300);
     const texto = await app.pagina.textContent("#screen-comida");
-    assert.match(texto, /40 \/ 130 g/);
+    assert.match(texto, /40 g de 135/);
     assert.match(texto, /Comida en familia/);
   });
 
@@ -104,7 +107,7 @@ describe("Contador de comida", () => {
     await app.viajarA("2026-11-25T08:00:00");
     await app.pagina.click('[data-screen="comida"]');
     await app.pagina.waitForSelector("#screen-comida.active");
-    assert.match(await app.pagina.textContent("#screen-comida"), /0 \/ 130 g/);
+    assert.match(await app.pagina.textContent("#screen-comida"), /0 g de 135/);
   });
 
   test("lo comido ayer sigue guardado en la base", async () => {
@@ -114,11 +117,13 @@ describe("Contador de comida", () => {
 
   test("el contador de HOY refleja lo anotado", async () => {
     await app.pagina.click('[data-screen="comida"]');
+    await app.pagina.click("#dCatalogo summary");
+    await app.pagina.waitForTimeout(150);
     await app.pagina.click('[data-alimento="pollo"]'); // 150 g de pollo: 35 g
     await app.pagina.waitForTimeout(200);
     await app.pagina.click('[data-screen="hoy"]');
     await app.pagina.waitForSelector("#screen-hoy.active");
-    assert.match(await app.pagina.textContent("#screen-hoy"), /35 \/ 130 g/);
+    assert.match(await app.pagina.textContent("#screen-hoy"), /0 de 4 · 35 g/);
   });
 
   test("no deja errores en consola", () => {

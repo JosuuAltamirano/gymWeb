@@ -13,7 +13,10 @@ const globalesNavegador = {
 // Lo que cada archivo publica para los demás.
 const globalesApp = {
   PERFIL: "readonly", HORARIOS_GYM: "readonly", NOTAS_DIA: "readonly",
-  RUTINA_NORMAL: "readonly", RUTINA_OBRA: "readonly", REGLAS_PROGRESION: "readonly",
+  RUTINA_AB: "readonly", EJERCICIOS_FUERA: "readonly", REGLAS_PROGRESION: "readonly",
+  MUSCULOS: "readonly", OBJETIVO_SERIES_SEMANA: "readonly", NOMBRE_MUSCULO: "readonly",
+  SESIONES_SEMANA: "readonly", MEDIDAS_CAMPOS: "readonly", MEDIDAS_GENERAL: "readonly",
+  MEDIDA_INICIAL: "readonly", MEDIDAS_OBJETIVO: "readonly", COMIDAS_DIA: "readonly",
   CALENTAMIENTO: "readonly", TECNICA: "readonly", ALIMENTOS: "readonly",
   MENUS: "readonly", COMPRA: "readonly", SUPLEMENTOS: "readonly", SUENO: "readonly",
   ALCOHOL: "readonly", PROBLEMAS: "readonly", NO_HAGO: "readonly",

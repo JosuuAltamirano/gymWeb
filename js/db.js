@@ -253,6 +253,7 @@ const Datos = {
 
     this.sesiones.push(sesion);
     filas.forEach(f=> this.series.push(f));
+    this.reordenarSiHaceFalta();
     this.guardarRescate();
 
     if(!this.disponible) return;
@@ -268,6 +269,15 @@ const Datos = {
   /* Si la escritura falla, la sesión sigue en memoria y en la copia de
      rescate, así que no se pierde: lo que no puede pasar es que el usuario
      no se entere. */
+  /* En memoria las filas van en orden de fecha, igual que salen de la base.
+     Guardar una sesión de otro día (una que se cerró sola, por ejemplo) no
+     puede dejar descolocado el historial. */
+  reordenarSiHaceFalta(){
+    const desordenado = filas=> filas.length > 1 &&
+      filas[filas.length-2].fecha > filas[filas.length-1].fecha;
+    if(desordenado(this.sesiones) || desordenado(this.series)) this.ordenar();
+  },
+
   avisarEscrituraFallida(){
     this.escribirRescate();
     if(typeof toast === "function"){
@@ -415,6 +425,72 @@ const Datos = {
       if(!mejor || s.peso>mejor.peso || (s.peso===mejor.peso && s.repes>mejor.repes)) mejor = s;
     });
     return mejor;
+  },
+
+  /* ---------- Rotación A/B ----------
+     La sesión que toca sale del historial, no del calendario: la última A/B
+     que haya guardada manda, y se hace la otra. Las sesiones antiguas (las
+     de días fijos) no cuentan para esto. */
+  ultimaSesionAB(){
+    let mejor = null;
+    this.sesiones.forEach(s=>{
+      if(s.diaKey !== "A" && s.diaKey !== "B") return;
+      if(!mejor || s.fecha > mejor.fecha ||
+         (s.fecha === mejor.fecha && (s.id||0) > (mejor.id||0))) mejor = s;
+    });
+    return mejor;
+  },
+
+  /* Cuál de los dos ejercicios que se alternan se hizo la última vez en ese
+     hueco, para poner el otro. */
+  ultimoDeLaPareja(ids, diaKey){
+    const sesiones = this.sesiones
+      .filter(s=> !diaKey || s.diaKey === diaKey)
+      .slice()
+      .sort((a,b)=> a.fecha.localeCompare(b.fecha) || ((a.id||0)-(b.id||0)));
+    for(let i = sesiones.length-1; i >= 0; i--){
+      const fila = this.series.find(s=> s.sesionId === sesiones[i].id && ids.includes(s.ejercicioId));
+      if(fila) return fila.ejercicioId;
+    }
+    return null;
+  },
+
+  /* Series por músculo y semana: media de las últimas semanas COMPLETAS (la
+     semana en curso siempre va a medias y hundiría la media). */
+  seriesPorMusculo(semanas, hoy){
+    const cuantas = semanas || 4;
+    const lunesActual = lunesDe(hoy || new Date().toISOString().slice(0,10));
+    const desde = new Date(lunesActual + "T12:00:00");
+    desde.setDate(desde.getDate() - cuantas*7);
+    const inicio = desde.toISOString().slice(0,10);
+
+    const cuenta = {};
+    Object.keys(MUSCULOS).forEach(m=> cuenta[m] = 0);
+    this.series.forEach(s=>{
+      if(s.fecha < inicio || s.fecha >= lunesActual) return;
+      Object.keys(MUSCULOS).forEach(m=>{
+        if(MUSCULOS[m].includes(s.ejercicioId)) cuenta[m]++;
+      });
+    });
+
+    return Object.keys(MUSCULOS)
+      .map(m=>({
+        musculo: m,
+        nombre: NOMBRE_MUSCULO[m] || m,
+        media: Math.round((cuenta[m]/cuantas)*10)/10,
+        objetivo: OBJETIVO_SERIES_SEMANA[m] || 0
+      }))
+      .sort((a,b)=> b.objetivo - a.objetivo || a.nombre.localeCompare(b.nombre,"es"));
+  },
+
+  /* La primera medida completa viene cargada: medirse 13 puntos a mano para
+     luego no tener con qué comparar no tiene sentido. Solo una vez. */
+  sembrarMedidaInicial(){
+    if(this.ajustes.semilla_medidas_20261203) return;
+    if(!this.medidas.some(m=> m.fecha === MEDIDA_INICIAL.fecha)){
+      this.añadirMedidas(Object.assign({}, MEDIDA_INICIAL));
+    }
+    this.guardarAjuste("semilla_medidas_20261203", true);
   },
 
   comidasDe(fecha){
@@ -606,6 +682,14 @@ const state = {
   get deload(){ return ajusteCon("deload", {ultimaFecha:null}); },
   set deload(v){ Datos.guardarAjuste("deload", v); },
 
+  /* Cuándo se empezó con la rotación A/B: de ahí salen las dos semanas de
+     adaptación y la cuenta para la descarga. */
+  get ab(){ return ajusteCon("ab", {inicio:null}); },
+  set ab(v){ Datos.guardarAjuste("ab", v); },
+
+  get proximasMedidas(){ return Datos.ajustes.proximas_medidas || null; },
+  set proximasMedidas(v){ Datos.guardarAjuste("proximas_medidas", v); },
+
   get fotos(){ return ajusteCon("fotos", {ultimaFecha:null}); },
   set fotos(v){ Datos.guardarAjuste("fotos", v); },
 
@@ -619,7 +703,8 @@ const state = {
 };
 
 const AJUSTES_PERSISTIDOS = ["modo","sesionActual","checklist","arranque",
-  "deload","fotos","subirPeso","ultimaExportacion","objetivos"];
+  "deload","fotos","subirPeso","ultimaExportacion","objetivos","ab",
+  "proximas_medidas","semilla_medidas_20261203"];
 
 // Persiste los ajustes que se hayan podido modificar en el sitio.
 function saveState(){

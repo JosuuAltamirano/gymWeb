@@ -19,18 +19,36 @@ function daysBetween(a,b){
   const A = new Date(a+"T00:00:00"), B = new Date(b+"T00:00:00");
   return Math.round((B-A)/86400000);
 }
-function getRutina(modo){ return modo==="obra" ? RUTINA_OBRA : RUTINA_NORMAL; }
-function getRutinaDia(modo, diaKey){ return getRutina(modo).dias[diaKey]; }
+/* ---------- Rotación A/B ----------
+   No hay días fijos: toca la que no hiciste la última vez. Cualquier día
+   vale, y una semana de dos sesiones sigue entrenando cada músculo dos
+   veces. Las sesiones antiguas (las de lunes/martes/jueves/domingo) siguen
+   en el historial, pero no deciden qué toca. */
+const LETRAS_AB = ["A", "B"];
+
+function sesionAB(letra){ return RUTINA_AB[letra] || RUTINA_AB.A; }
+
+function siguienteSesion(){
+  const ultima = Datos.ultimaSesionAB();
+  if(!ultima) return "A";
+  return ultima.diaKey === "A" ? "B" : "A";
+}
+
+// Todos los ejercicios que la app conoce: los de la rutina y los de fuera.
+function catalogoEjercicios(){
+  const vistos = new Map();
+  LETRAS_AB.forEach(l=> sesionAB(l).ejercicios.forEach(e=>{
+    if(!vistos.has(e.id)) vistos.set(e.id, e);
+  }));
+  EJERCICIOS_FUERA.forEach(e=>{ if(!vistos.has(e.id)) vistos.set(e.id, e); });
+  return vistos;
+}
+
+function datosEjercicio(id){ return catalogoEjercicios().get(id) || null; }
+
 function nombreEjercicio(id){
-  for(const modo of [RUTINA_NORMAL, RUTINA_OBRA]){
-    for(const dk of DIAS_ORDEN){
-      const dia = modo.dias[dk];
-      if(!dia || !dia.ejercicios) continue;
-      const ex = dia.ejercicios.find(e=>e.id===id);
-      if(ex) return ex.nombre;
-    }
-  }
-  return id;
+  const e = datosEjercicio(id);
+  return e ? e.nombre : id;
 }
 function parseRepRange(str){
   const nums = (str.match(/\d+(\.\d+)?/g)||[]).map(Number);
@@ -45,16 +63,15 @@ function fmtDescanso(seg){
 }
 function tipoEjercicio(id, fallback){
   if(fallback) return fallback;
-  for(const dk of DIAS_ORDEN){
-    const dia = RUTINA_NORMAL.dias[dk];
-    if(!dia || !dia.ejercicios) continue;
-    const ex = dia.ejercicios.find(e=>e.id===id);
-    if(ex && ex.tipo) return ex.tipo;
-  }
-  return "aislamiento";
+  const e = datosEjercicio(id);
+  return (e && e.tipo) || "aislamiento";
 }
-function incrementoPara(id, tipo){
-  return tipoEjercicio(id, tipo)==="pesado" ? 2.5 : 1.25;
+
+/* El salto más pequeño que admite cada aparato: el pin amarillo de las
+   poleas y las máquinas de placas es de 2,5 kg, las mancuernas van de 2,5 en
+   2,5 y la prensa lleva discos. */
+function incrementoPara(id){
+  return id === "prensa" ? 5 : 2.5;
 }
 function redondear(kg){ return Math.round(kg/2.5)*2.5; }
 function horarioGymHoy(diaKey){
@@ -142,8 +159,7 @@ document.getElementById("nav").addEventListener("click", e=>{
 });
 
 function refreshTopbar(){
-  const modoLabel = state.modo==="obra" ? "MODO OBRA" : "MODO NORMAL";
-  document.getElementById("topDay").textContent = modoLabel;
+  document.getElementById("topDay").textContent = "TOCA " + siguienteSesion();
   const d = new Date();
   const diaKey = getDiaKey(d);
   document.getElementById("topSub").textContent = DIAS_LABEL[diaKey]+" · "+fmtFecha(todayStr());
@@ -202,38 +218,43 @@ RENDERERS.hoy = function(){
   }
 
   const diaKey = getDiaKey(new Date());
-  const dia = getRutinaDia(state.modo, diaKey);
-  const esDescanso = !dia.ejercicios || dia.ejercicios.length===0;
+  const letra = siguienteSesion();
+  const otra = letra === "A" ? "B" : "A";
+  const plan = sesionAB(letra);
+  const adaptacion = enAdaptacion(hoyISO);
+  const duracion = adaptacion ? plan.duracion_adaptacion_min : plan.duracion_min;
   const diasDesdeInicio = Math.max(0, daysBetween(PERFIL.fecha_inicio, hoyISO));
   const ultimoPeso = Datos.pesajes.length ? Datos.pesajes[Datos.pesajes.length-1] : null;
   const tocaPesaje = !ultimoPeso || daysBetween(ultimoPeso.fecha, hoyISO) >= 7;
-  const semanas = Math.floor(diasDesdeInicio/7);
-  const tocaDeload = state.modo!=="obra" && semanas>=8 &&
-    (!state.deload.ultimaFecha || daysBetween(state.deload.ultimaFecha, hoyISO) >= 56);
+
+  /* La descarga se cuenta desde la última, o desde que empezó la rotación
+     A/B si todavía no ha habido ninguna. */
+  const refDescarga = state.deload.ultimaFecha || state.ab.inicio;
+  const semanasSeguidas = refDescarga ? Math.floor(daysBetween(refDescarga, hoyISO)/7) : 0;
+  const tocaDeload = !!refDescarga && semanasSeguidas >= 8;
   const enDescarga = descargaActiva();
 
   el.innerHTML = `
     <div class="card hero">
       <div class="row" style="justify-content:space-between;align-items:flex-start;">
         <div>
-          <div class="eyebrow">${DIAS_LABEL[diaKey]}${dia.hora? " · "+dia.hora:""}</div>
-          <h1>${esDescanso? "Descanso" : escapeHtml(dia.nombre)}</h1>
+          <div class="eyebrow">Toca · día ${diasDesdeInicio}</div>
+          <h1>${escapeHtml(plan.nombre)}</h1>
         </div>
-        <span class="badge">Día ${diasDesdeInicio}</span>
+        <span class="badge">≈ ${duracion} min</span>
       </div>
       <div style="margin-top:14px;display:flex;flex-direction:column;gap:4px;">
-        ${dia.aviso? `<p class="muted" style="font-size:.84rem;margin:0;color:var(--amber);">${escapeHtml(dia.aviso)}</p>`:""}
+        ${adaptacion? `<p class="muted" style="font-size:.84rem;margin:0;color:var(--amber);">Semana de adaptación: una serie menos en cada ejercicio.</p>`:""}
         ${NOTAS_DIA[diaKey] ? `<p class="muted" style="font-size:.84rem;margin:0;">${escapeHtml(NOTAS_DIA[diaKey])}</p>` : ""}
         <p class="muted" style="font-size:.84rem;margin:0;">Gym hoy ${horarioGymHoy(diaKey)}</p>
       </div>
-      ${esDescanso
-        ? `<p class="frase" style="margin-top:16px;">${randFrase()}</p>`
-        : `<button class="btn btn-primary" id="btnEmpezar" style="margin-top:18px;">Empezar sesión</button>`
-      }
-      <button class="btn btn-ghost btn-small" id="btnOtraSesion" style="margin-top:8px;width:100%;">Entrenar otra sesión</button>
+      <button class="btn btn-primary" id="btnEmpezar" style="margin-top:18px;">Empezar sesión ${letra}</button>
+      <button class="btn btn-ghost btn-small" id="btnOtraSesion" style="margin-top:8px;width:100%;">Hacer la ${otra}</button>
     </div>
 
     ${cardSemanaHTML(hoyISO)}
+
+    ${cardMedidasPendientesHTML(hoyISO)}
 
     ${enDescarga ? `
     <div class="card" style="border-color:var(--accent2);">
@@ -243,20 +264,12 @@ RENDERERS.hoy = function(){
     </div>` : tocaDeload ? `
     <div class="card" style="border-color:var(--accent2);">
       <h2>Toca descarga</h2>
-      <p style="font-size:.88rem;">Llevas ${semanas} semanas seguidas. Esta semana: mismos ejercicios y días, <b>la mitad de las series</b> y <b>60-70% del peso</b>. Sin acercarte al fallo.</p>
+      <p style="font-size:.88rem;">Llevas ${semanasSeguidas} semanas seguidas. Esta semana: los mismos ejercicios, <b>la mitad de las series</b> y <b>60-70% del peso</b>. Sin acercarte al fallo.</p>
       <div class="row">
         <button class="btn btn-small col" id="btnDeloadAplicar">Aplicar esta semana</button>
         <button class="btn btn-ghost btn-small col" id="btnDeloadHecho">Ya la hice</button>
       </div>
     </div>` : ""}
-
-    <div class="card">
-      <h2>Modo de semana</h2>
-      <div class="switch2">
-        <button data-modo="normal" class="${state.modo==='normal'?'active':''}">NORMAL (4 días)</button>
-        <button data-modo="obra" class="${state.modo==='obra'?'active':''}">OBRA (2 días)</button>
-      </div>
-    </div>
 
     <div class="card">
       <div class="kpi">
@@ -267,64 +280,70 @@ RENDERERS.hoy = function(){
       ${cardPesoHTML(hoyISO, tocaPesaje, "Toca pesarte. En ayunas, después de mear.")}
     </div>
 
-    ${cardProteinaHTML()}
+    ${cardComidaHoyHTML()}
 
     ${cardChecklistNocheHTML()}
 
     <button class="rescate" id="btnRescate">No tengo ganas</button>
   `;
 
-  engancharHoy(hoyISO, diaKey, esDescanso);
+  engancharHoy(hoyISO, letra, false);
 };
 
-/* Cómo va la semana. No hace falta inventar nada: la rutina sabe qué días
-   toca entrenar y cada sesión guarda de qué día era, así que se puede decir
-   qué queda y qué se quedó por el camino. La semana empieza el lunes. */
+/* La semana que toca medirse, recordarlo: medir en frío y sin entrenar ese
+   día es lo que hace que los números se puedan comparar. */
+function cardMedidasPendientesHTML(hoyISO){
+  const prox = state.proximasMedidas;
+  if(!prox) return "";
+  const faltan = daysBetween(hoyISO, prox);
+  if(faltan > 7 || faltan < -30) return "";
+  return `
+    <div class="card" style="border-color:var(--amber);">
+      <div class="eyebrow" style="color:var(--amber);">${faltan > 0 ? "En "+faltan+" día"+(faltan===1?"":"s") : faltan === 0 ? "Hoy" : "Pendiente"}</div>
+      <p style="margin-top:6px;font-size:.9rem;">Toca medirte el ${fmtFecha(prox)}: en ayunas, sin entrenar ese día, y fotos de frente, perfil y espalda.</p>
+      <button class="btn btn-small" id="btnIrMedidas">Apuntar las medidas</button>
+    </div>`;
+}
+
+/* Cómo va la semana. Ya no hay días fijos que cumplir: lo que importa es
+   cuántas sesiones llevas y cuántas tocan, no en qué día cayeron. */
 function cardSemanaHTML(hoyISO){
   const lunes = lunesDe(hoyISO);
-  const rutina = getRutina(state.modo);
-  const previstos = DIAS_ORDEN.filter(dk=>{
-    const d = rutina.dias[dk];
-    return d && d.ejercicios && d.ejercicios.length;
-  });
-  if(!previstos.length) return "";
-
   const hechas = Datos.sesiones.filter(s=> s.fecha >= lunes && s.fecha <= hoyISO);
-  const diasHechos = new Set(hechas.map(s=> s.diaKey));
+  const letraPorDia = new Map();
+  hechas.forEach(s=>{
+    const dk = getDiaKey(new Date(s.fecha + "T12:00:00"));
+    letraPorDia.set(dk, (s.diaKey === "A" || s.diaKey === "B") ? s.diaKey : "✓");
+  });
+
   const hoyKey = getDiaKey(new Date());
-  const indiceHoy = DIAS_ORDEN.indexOf(hoyKey);
-
-  const pendientes = previstos.filter(dk=> !diasHechos.has(dk) && DIAS_ORDEN.indexOf(dk) >= indiceHoy);
-  const perdidos = previstos.filter(dk=> !diasHechos.has(dk) && DIAS_ORDEN.indexOf(dk) < indiceHoy);
-  const nombreDe = dk=> rutina.dias[dk].nombre;
-
   const puntos = DIAS_ORDEN.map(dk=>{
-    const toca = previstos.includes(dk);
-    const hecho = diasHechos.has(dk);
-    const esHoy = dk === hoyKey;
-    const clase = "dia" + (hecho? " hecho" : toca? " toca" : "") + (esHoy? " hoy" : "");
-    return `<div class="${clase}" title="${escapeHtml(toca? nombreDe(dk) : "Descanso")}">
-      <span>${dk === "miercoles" ? "X" : DIAS_LABEL[dk][0]}</span></div>`;
+    const hecho = letraPorDia.has(dk);
+    const clase = "dia" + (hecho? " hecho" : "") + (dk === hoyKey? " hoy" : "");
+    const txt = hecho ? letraPorDia.get(dk) : (dk === "miercoles" ? "X" : DIAS_LABEL[dk][0]);
+    return `<div class="${clase}" title="${escapeHtml(DIAS_LABEL[dk].toLowerCase())}"><span>${txt}</span></div>`;
   }).join("");
 
-  const conDia = dk=> nombreDe(dk) + " (" + DIAS_LABEL[dk].toLowerCase() + ")";
-  let pie;
-  if(hechas.length >= previstos.length) pie = "Semana completa. Lo que queda es descansar y comer.";
-  else if(pendientes.length) pie = "Queda " + pendientes.map(conDia).join(", ") + ".";
-  else pie = "Ya no quedan días de plan esta semana.";
-  if(perdidos.length){
-    pie += " Se quedó sin hacer " + perdidos.map(conDia).join(" y ") +
-      ": con \u201centrenar otra sesión\u201d lo recuperas cualquier día.";
-  }
+  const desde28 = new Date(hoyISO + "T12:00:00");
+  desde28.setDate(desde28.getDate() - 28);
+  const recientes = Datos.sesiones.filter(s=> s.fecha >= desde28.toISOString().slice(0,10) && s.fecha <= hoyISO);
+  const media = (recientes.length/4).toFixed(1).replace(".", ",");
+
+  const faltan = Math.max(0, SESIONES_SEMANA - hechas.length);
+  const pie = faltan === 0
+    ? "Semana hecha. Cualquier otra sesión es de más."
+    : `Falta${faltan===1?"":"n"} ${faltan}. La próxima es la ${siguienteSesion()}.`;
 
   return `
     <div class="card">
       <div class="kpi">
         <span class="muted">Esta semana</span>
-        <b>${hechas.length} <span class="muted" style="font-size:.9rem;font-weight:600;">de ${previstos.length}</span></b>
+        <b>${hechas.length} <span class="muted" style="font-size:.9rem;font-weight:600;">de ${SESIONES_SEMANA}</span></b>
       </div>
       <div class="semana">${puntos}</div>
-      <p class="muted" style="font-size:.8rem;margin:12px 0 0;">${escapeHtml(pie)}</p>
+      <p class="muted" style="font-size:.8rem;margin:12px 0 0;">
+        ${escapeHtml(pie)} Media de las últimas 4 semanas: ${media} por semana.
+      </p>
     </div>`;
 }
 
@@ -340,53 +359,57 @@ function cardPesoHTML(hoyISO, mostrar, texto){
     </div>`;
 }
 
-function cardProteinaHTML(){
-  const g = proteinaHoy().gramos, obj = objetivo("proteina_objetivo_g");
-  const pct = Math.min(100, Math.round((g/obj)*100));
+/* La comida, en HOY, como lo que es: cuatro cosas que meterse al cuerpo.
+   Contar gramos no se sostiene; marcar cuatro casillas, sí. */
+function cardComidaHoyHTML(){
+  const hoy = todayStr();
+  const hechas = comidasDelPlan(hoy);
+  const faltan = COMIDAS_DIA.filter(c=> !hechas[c.id]);
+  const g = Math.round(proteinaDe(hoy).gramos);
+  const total = COMIDAS_DIA.length;
+  const pct = Math.round(((total - faltan.length)/total)*100);
   return `
-    <div class="card" id="cardProteina" style="cursor:pointer;">
+    <div class="card" id="cardComidaHoy" style="cursor:pointer;">
       <div class="kpi">
-        <span class="eyebrow">Proteína de hoy</span>
-        <b><span style="color:${g>=obj?'var(--volt)':'var(--ink)'};">${g.toFixed(0)}</span><span class="muted" style="font-size:1rem;font-weight:600;"> / ${obj} g</span></b>
+        <span class="eyebrow">Comidas de hoy</span>
+        <b>${total - faltan.length} <span class="muted" style="font-size:1rem;font-weight:600;">de ${total} · ${g} g</span></b>
       </div>
       <div class="progress" style="margin-top:12px;"><div style="width:${pct}%;"></div></div>
+      <p class="muted" style="font-size:.8rem;margin:10px 0 0;">
+        ${faltan.length
+          ? "Falta " + faltan.map(c=> c.nombre.toLowerCase()).join(", ") + "."
+          : "Las cuatro hechas. Eso es lo que mueve la báscula."}
+      </p>
     </div>`;
 }
 
-// "No decido por la mañana si voy. Eso ya se decidió anoche."
+/* "No decido por la mañana si voy. Eso ya se decidió anoche." Como ya no hay
+   días fijos, el checklist sale todas las noches; si mañana no vas, se
+   esconde hasta el día siguiente. */
 function cardChecklistNocheHTML(){
   const ahora = new Date();
   if(ahora.getHours() < 20) return "";
-  const manana = new Date(ahora.getTime() + 86400000);
-  const dk = getDiaKey(manana);
-  const dia = getRutinaDia(state.modo, dk);
-  if(!dia || !dia.ejercicios || !dia.ejercicios.length) return "";
   const hoyISO = todayStr();
-  if(state.checklist.fecha !== hoyISO) state.checklist = {fecha:hoyISO, marcados:{}};
+  if(state.checklist.fecha !== hoyISO) state.checklist = {fecha:hoyISO, marcados:{}, oculto:false};
+  if(state.checklist.oculto) return "";
+  const letra = siguienteSesion();
   const faltan = CHECKLIST_ITEMS.filter(it=>!state.checklist.marcados[it.id]);
   return `
     <div class="card" style="border-color:${faltan.length? 'var(--amber)':'transparent'};">
-      <div class="eyebrow">Mañana${dia.hora? " · "+dia.hora:""}</div>
-      <h1 style="font-size:1.5rem;margin:4px 0 10px;">${escapeHtml(dia.nombre)}</h1>
+      <div class="eyebrow">Si mañana vas</div>
+      <h1 style="font-size:1.5rem;margin:4px 0 10px;">${escapeHtml(sesionAB(letra).nombre)}</h1>
       <p class="muted" style="font-size:.86rem;">Déjalo listo ahora. Por la mañana ya no se decide.</p>
       ${CHECKLIST_ITEMS.map(it=>`
         <button class="btn ${state.checklist.marcados[it.id]?'btn-good':''}" data-item="${it.id}" style="justify-content:flex-start;margin-bottom:6px;">
           ${state.checklist.marcados[it.id]?'✓':'○'}&nbsp;&nbsp;${escapeHtml(it.txt)}
         </button>`).join("")}
+      <button class="btn btn-ghost btn-small" id="btnMananaNo" style="width:100%;margin-top:4px;">Mañana no voy</button>
     </div>`;
 }
 
-function engancharHoy(hoyISO, diaKey, esDescanso){
+function engancharHoy(hoyISO, letra, esDescanso){
   const btn = document.getElementById("btnEmpezar");
-  if(btn) btn.addEventListener("click", ()=> iniciarSesion(diaKey, false));
-
-  document.querySelectorAll("[data-modo]").forEach(b=>{
-    b.addEventListener("click", ()=>{
-      state.modo = b.dataset.modo;
-      saveState();
-      RENDERERS.hoy();
-    });
-  });
+  if(btn) btn.addEventListener("click", ()=> iniciarSesion(letra, false));
 
   const btnPesoRapido = document.getElementById("btnPesoRapido");
   if(btnPesoRapido) btnPesoRapido.addEventListener("click", ()=>{
@@ -438,8 +461,15 @@ function engancharHoy(hoyISO, diaKey, esDescanso){
     });
   });
 
-  const cardProte = document.getElementById("cardProteina");
-  if(cardProte) cardProte.addEventListener("click", ()=> switchScreen("comida"));
+  const cardComida = document.getElementById("cardComidaHoy");
+  if(cardComida) cardComida.addEventListener("click", ()=> switchScreen("comida"));
+
+  const btnMedidas = document.getElementById("btnIrMedidas");
+  if(btnMedidas) btnMedidas.addEventListener("click", ()=>{
+    switchScreen("progreso");
+    const caja = document.getElementById("cardMedidas");
+    if(caja) caja.scrollIntoView({block:"start"});
+  });
 
   document.querySelectorAll("#screen-hoy [data-item]").forEach(b=>{
     b.addEventListener("click", ()=>{
@@ -450,21 +480,24 @@ function engancharHoy(hoyISO, diaKey, esDescanso){
     });
   });
 
+  const btnMananaNo = document.getElementById("btnMananaNo");
+  if(btnMananaNo) btnMananaNo.addEventListener("click", ()=>{
+    state.checklist = Object.assign({}, state.checklist, {oculto:true});
+    saveState();
+    RENDERERS.hoy();
+  });
+
+  // La otra sesión: por si prefieres repetir la de ayer o saltarte el orden.
   const btnOtra = document.getElementById("btnOtraSesion");
   if(btnOtra) btnOtra.addEventListener("click", ()=>{
-    const disponibles = DIAS_ORDEN.filter(dk=>{
-      const d = getRutinaDia(state.modo, dk);
-      return d && d.ejercicios && d.ejercicios.length;
-    });
     showModal(`
       <h2>Entrenar otra sesión</h2>
-      <p class="muted" style="font-size:.85rem;">Para cuando el domingo no cuadra o recuperas un día. No pasa nada.</p>
-      ${disponibles.map(dk=>{
-        const d = getRutinaDia(state.modo, dk);
-        return `<button class="btn" data-sesion="${dk}" style="margin-bottom:8px;justify-content:flex-start;">
-          ${escapeHtml(d.nombre)} <span class="muted" style="font-weight:400;">&nbsp;· ${DIAS_LABEL[dk].toLowerCase()}</span>
-        </button>`;
-      }).join("")}
+      <p class="muted" style="font-size:.85rem;">Toca la ${letra || "A"}, pero mandas tú.</p>
+      ${LETRAS_AB.map(l=>`
+        <button class="btn" data-sesion="${l}" style="margin-bottom:8px;justify-content:flex-start;">
+          ${escapeHtml(sesionAB(l).nombre)}
+          <span class="muted" style="font-weight:400;">&nbsp;· ${sesionAB(l).ejercicios.length} ejercicios</span>
+        </button>`).join("")}
       <button class="btn btn-ghost" id="mCerrar">Cerrar</button>
     `);
     document.getElementById("mCerrar").addEventListener("click", closeModal);
@@ -481,7 +514,7 @@ function engancharHoy(hoyISO, diaKey, esDescanso){
     showModal(`
       <h2>Oye.</h2>
       <p style="font-size:1.05rem;">Ve, haz la mitad y vete.</p>
-      <p class="muted">Mantener el hábito vale más que cualquier sesión perfecta.</p>
+      <p class="muted">Los cuatro primeros bloques y a casa. Mantener el hábito vale más que cualquier sesión perfecta.</p>
       <div class="row" style="margin-top:14px;">
         <button class="btn btn-ghost col" id="mCerrar">Cerrar</button>
         <button class="btn btn-primary col" id="mIr">${esDescanso? "Vale" : "Empezar en modo rápido"}</button>
@@ -490,14 +523,14 @@ function engancharHoy(hoyISO, diaKey, esDescanso){
     document.getElementById("mCerrar").addEventListener("click", closeModal);
     document.getElementById("mIr").addEventListener("click", ()=>{
       closeModal();
-      if(!esDescanso) iniciarSesion(diaKey, true);
+      if(!esDescanso) iniciarSesion(letra, true);
     });
   });
 }
 
 /* ============================= SESIÓN ============================= */
 
-function iniciarSesion(diaKey, modoRapido){
+function iniciarSesion(letra, modoRapido){
   const abierta = state.sesionActual;
   const tieneDatos = abierta && abierta.ejercicios.some(ex=>ex.sets.some(st=>st.done || st.peso!==""));
   if(tieneDatos){
@@ -509,27 +542,88 @@ function iniciarSesion(diaKey, modoRapido){
         <button class="btn col btn-danger" id="mNueva">Empezar la nueva</button>
       </div>`, {center:true});
     document.getElementById("mSeguir").addEventListener("click", ()=>{ closeModal(); switchScreen("sesion"); });
-    document.getElementById("mNueva").addEventListener("click", ()=>{ closeModal(); arrancarSesion(diaKey, modoRapido); });
+    document.getElementById("mNueva").addEventListener("click", ()=>{ closeModal(); arrancarSesion(letra, modoRapido); });
     return;
   }
-  arrancarSesion(diaKey, modoRapido);
+  arrancarSesion(letra, modoRapido);
 }
 
-function arrancarSesion(diaKey, modoRapido){
-  const dia = getRutinaDia(state.modo, diaKey);
+/* Las dos primeras semanas van con una serie menos en cada ejercicio: el
+   plan nuevo es bastante más largo que el anterior y entrar de golpe es la
+   mejor forma de abandonarlo en quince días. */
+function enAdaptacion(hoyISO){
+  const inicio = state.ab.inicio;
+  // Si todavía no has hecho ninguna, la primera es justo la de adaptación.
+  if(!inicio) return true;
+  return daysBetween(inicio, hoyISO || todayStr()) < 14;
+}
+
+function seriesPara(ex){
+  if(descargaActiva()) return Math.max(1, Math.ceil(ex.series/2));
+  if(enAdaptacion(todayStr())){
+    const minimo = ex.id === "gemelo_prensa" ? 3 : 2;
+    return Math.max(minimo, ex.series - 1);
+  }
+  return ex.series;
+}
+
+/* Los huecos que alternan (remo y press en la B): se mira qué se hizo la vez
+   anterior en ese hueco y se pone el otro. */
+function resolverAlternancia(ex, letra){
+  if(!ex.alterna_con) return ex;
+  const ultimo = Datos.ultimoDeLaPareja([ex.id, ex.alterna_con], letra);
+  if(ultimo !== ex.id) return ex;
+  const otro = datosEjercicio(ex.alterna_con);
+  if(!otro) return ex;
+  return Object.assign({}, ex, {
+    id: otro.id, nombre: otro.nombre, tipo: otro.tipo || ex.tipo,
+    nota: otro.nota || null, peso_inicial: otro.peso_inicial,
+    alterna_con: ex.id
+  });
+}
+
+/* Los ejercicios seguidos con la misma etiqueta de superserie son un solo
+   bloque: se hacen alternando y el descanso va al final de la pareja. */
+function bloquesDe(ejercicios){
+  const bloques = [];
+  ejercicios.forEach((ex, idx)=>{
+    const ultimo = bloques[bloques.length-1];
+    if(ex.superserie && ultimo && ultimo.superserie === ex.superserie){
+      ultimo.ejercicios.push({ex, idx});
+    } else {
+      bloques.push({superserie: ex.superserie || null, ejercicios:[{ex, idx}]});
+    }
+  });
+  return bloques;
+}
+
+// "No tengo ganas": los cuatro primeros bloques, que van en orden de importancia.
+const BLOQUES_RAPIDO = 4;
+
+function arrancarSesion(letra, modoRapido){
+  const plan = sesionAB(letra);
+  const hoyISO = todayStr();
+  if(!state.ab.inicio) state.ab = {inicio: hoyISO};
+
   state.sesionActual = {
-    fecha: todayStr(),
-    diaKey, nombre: dia.nombre, modo: state.modo,
+    fecha: hoyISO,
+    diaKey: letra, nombre: plan.nombre, modo: "ab",
     modoRapido: !!modoRapido,
     inicio: Date.now(),
+    ultimaSerie: null,
     descarga: descargaActiva(),
-    ejercicios: dia.ejercicios.map(ex=>{
-      // En descarga: la mitad de las series, redondeando hacia arriba.
-      const series = descargaActiva() ? Math.max(1, Math.ceil(ex.series/2)) : ex.series;
+    adaptacion: enAdaptacion(hoyISO),
+    ejercicios: plan.ejercicios.map(base=>{
+      const ex = resolverAlternancia(base, letra);
+      const series = seriesPara(ex);
       return {
         id:ex.id, nombre:ex.nombre, series, repes:ex.repes,
         descanso_seg:ex.descanso_seg||90, tipo:ex.tipo,
-        sets: sugerenciaSets({...ex, series})
+        superserie: ex.superserie || null,
+        nota: ex.nota || null,
+        alternativas: (ex.alternativas || []).slice(),
+        alterna_con: ex.alterna_con || null,
+        sets: sugerenciaSets(Object.assign({}, ex, {series}))
       };
     })
   };
@@ -551,7 +645,13 @@ function soltarWakeLock(){
   if(wakeLock){ wakeLock.release().catch(()=>{}); wakeLock = null; }
 }
 document.addEventListener("visibilitychange", ()=>{
-  if(document.visibilityState==="visible" && state.sesionActual) pedirWakeLock();
+  if(document.visibilityState !== "visible") return;
+  // Al volver a la web: si la sesión lleva horas parada, se cierra sola.
+  if(revisarSesionAbandonada()){
+    switchScreen("hoy");
+    return;
+  }
+  if(state.sesionActual) pedirWakeLock();
 });
 
 // La descarga dura una semana desde que se activa.
@@ -573,6 +673,9 @@ function sugerenciaSets(ex){
     } else if(uv && uv.series.length){
       const prev = uv.series[i] || uv.series[uv.series.length-1];
       sugPeso = prev.peso; sugRepes = Math.min(prev.repes+1, high);
+    } else if(ex.peso_inicial != null){
+      // Primera vez con este ejercicio: el peso con el que empezar.
+      sugPeso = ex.peso_inicial; sugRepes = low;
     }
     if(descargaActiva() && sugPeso !== ""){
       sugPeso = redondear(sugPeso*0.65);
@@ -608,17 +711,19 @@ RENDERERS.sesion = function(){
       </div>`;
     return;
   }
-  const lista = s.modoRapido ? s.ejercicios.slice(0,3) : s.ejercicios;
+  const lista = currentEjercicios();
+  const bloques = bloquesDe(lista);
   const totalCompletos = s.ejercicios.filter(ex=>ex.sets.every(st=>st.done)).length;
+  const todoHecho = lista.length && lista.every(ex=> ex.sets.every(st=>st.done));
 
   el.innerHTML = `
     <div class="card" style="padding:16px 20px;">
       <div class="row" style="justify-content:space-between;align-items:flex-start;">
         <div>
-          <div class="eyebrow">${DIAS_LABEL[s.diaKey]} · <span id="tiempoSesion">${textoTiempoSesion()}</span></div>
+          <div class="eyebrow">${escapeHtml(DIAS_LABEL[getDiaKey(new Date(s.fecha+"T12:00:00"))] || "")} · <span id="tiempoSesion">${textoTiempoSesion()}</span></div>
           <h1 style="font-size:1.45rem;margin-top:4px;">${escapeHtml(s.nombre)}</h1>
         </div>
-        <span class="badge${s.descarga? " on":""}">${s.descarga? "Descarga · " : ""}${totalCompletos}/${s.ejercicios.length}</span>
+        <span class="badge${s.descarga? " on":""}">${s.descarga? "Descarga · " : s.adaptacion? "Adaptación · " : ""}${totalCompletos}/${s.ejercicios.length}</span>
       </div>
       <div class="progress" style="margin-top:14px;">
         <div style="width:${Math.round(totalCompletos/s.ejercicios.length*100)}%;"></div>
@@ -631,7 +736,7 @@ RENDERERS.sesion = function(){
 
     ${renderCalentamiento(lista[0])}
 
-    ${lista.map((ex,i)=>renderEjercicio(ex,i)).join("")}
+    ${bloques.map(renderBloque).join("")}
 
     <div class="card">
       <div class="row">
@@ -639,9 +744,10 @@ RENDERERS.sesion = function(){
       </div>
       ${(()=>{
         if(!s.modoRapido) return "";
-        const fuera = s.ejercicios.slice(3).filter(ex=>tipoEjercicio(ex.id, ex.tipo)==="punto_debil");
+        const dentro = new Set(lista.map(ex=>ex.id));
+        const fuera = s.ejercicios.filter(ex=> !dentro.has(ex.id) && tipoEjercicio(ex.id, ex.tipo)==="punto_debil");
         if(!fuera.length) return "";
-        return `<p style="font-size:.8rem;color:var(--accent2);margin:8px 0 0 0;">Deja fuera ${fuera.map(e=>escapeHtml(e.nombre)).join(" y ")}. Si te queda un minuto, mete aunque sean 2 series: es justo lo que más te cuesta.</p>`;
+        return `<p style="font-size:.8rem;color:var(--accent2);margin:8px 0 0 0;">Deja fuera ${fuera.map(e=>escapeHtml(e.nombre)).join(", ")}. Si te queda un minuto, mete aunque sean 2 series: es justo lo que más te cuesta.</p>`;
       })()}
     </div>
 
@@ -652,7 +758,7 @@ RENDERERS.sesion = function(){
       </div>
     </div>
 
-    <button class="btn btn-good" id="btnTerminar">TERMINAR SESIÓN</button>
+    <button class="btn ${todoHecho? "btn-good destacado-fin" : "btn-good"}" id="btnTerminar">TERMINAR SESIÓN</button>
     <button class="btn btn-ghost btn-small btn-danger" id="btnDescartar" style="width:100%;margin-top:8px;">Descartar sesión</button>
   `;
 
@@ -715,7 +821,8 @@ function pesoTrabajo(exId){
   if(sug && typeof sug === "object" && sug.hasta) return sug.hasta;
   const uv = ultimaVez(exId);
   if(uv) return Math.max(...uv.series.map(s=>s.peso));
-  return null;
+  const base = datosEjercicio(exId);
+  return (base && base.peso_inicial) || null;
 }
 
 function renderCalentamiento(primerEx){
@@ -738,7 +845,22 @@ function renderCalentamiento(primerEx){
   </details>`;
 }
 
-function renderEjercicio(ex, idx){
+/* Un bloque es un ejercicio suelto o una superserie: los dos ejercicios de
+   una superserie van en la misma tarjeta porque se hacen alternando. */
+function renderBloque(bloque){
+  const esSuper = bloque.ejercicios.length > 1;
+  const completo = bloque.ejercicios.every(({ex})=> ex.sets.every(st=>st.done));
+  const descanso = Math.max(...bloque.ejercicios.map(({ex})=> ex.descanso_seg));
+  return `
+  <div class="card ${completo?'exdone':''}">
+    ${esSuper? `<div class="eyebrow" style="color:var(--volt);">Superserie</div>
+      <p class="muted" style="font-size:.78rem;margin:4px 0 14px;">Una serie de cada, sin parar entre las dos. El descanso (${fmtDescanso(descanso)}) va al terminar la pareja.</p>` : ""}
+    ${bloque.ejercicios.map(({ex, idx}) => renderEjercicio(ex, idx, esSuper))
+      .join('<hr style="margin:18px 0 14px;">')}
+  </div>`;
+}
+
+function renderEjercicio(ex, idx, dentroDeSuper){
   const uv = ultimaVez(ex.id);
   const uvTxt = uv ? uv.series.map(st=>`${coma(st.peso)}kg×${st.repes}`).join(", ") : "Sin registros previos";
   const sug = state.subirPeso[ex.id];
@@ -747,24 +869,25 @@ function renderEjercicio(ex, idx){
         ? `<span class="badge on">Sube a ${coma(sug.hasta)} kg</span>`
         : `<span class="badge on">Sube peso</span>`)
     : "";
-  const completo = ex.sets.every(st=>st.done);
+  const esPesado = tipoEjercicio(ex.id, ex.tipo) === "pesado";
   return `
-  <div class="card ${completo?'exdone':''}">
     <div class="row" style="justify-content:space-between;align-items:flex-start;">
       <div>
         <div class="exname">${escapeHtml(ex.nombre)} ${avisoSubir}</div>
-        <div class="extarget">${ex.sets.length} x ${escapeHtml(ex.repes)} · descanso ${fmtDescanso(ex.descanso_seg)}</div>
+        <div class="extarget">${ex.sets.length} x ${escapeHtml(ex.repes)}${dentroDeSuper? "" : " · descanso "+fmtDescanso(ex.descanso_seg)}</div>
         ${tipoEjercicio(ex.id, ex.tipo)==="punto_debil"
           ? `<div style="font-size:.76rem;color:var(--accent2);">Punto débil — rango completo, sin rebote y sin prisa</div>` : ""}
+        ${ex.nota? `<div class="muted" style="font-size:.78rem;margin-top:2px;">${escapeHtml(ex.nota)}</div>` : ""}
         <div class="exlast">Última vez: ${escapeHtml(uvTxt)}</div>
       </div>
       <button class="btn btn-small btn-ghost btn-tecnica" data-ex="${ex.id}">técnica</button>
     </div>
-    <div class="row" style="gap:16px;align-items:center;">
+    ${esPesado? `<p class="muted" style="font-size:.78rem;margin:8px 0 0;color:var(--amber);">Primera serie: para en el tope del rango aunque te salgan más.</p>`:""}
+    <div class="exacciones">
       ${ex.sets[0] && ex.sets[0].sugPeso!=="" && ex.sets[0].sugPeso!=null
-        ? `<button class="porque" data-porque="${idx}">por qué este peso</button>` : ""}
-      <button class="porque" data-cambiar="${idx}">cambiar</button>
-      <button class="porque" data-saltar="${idx}">saltar</button>
+        ? `<button data-porque="${idx}">por qué</button>` : ""}
+      <button data-cambiar="${idx}">cambiar</button>
+      <button data-saltar="${idx}">saltar</button>
     </div>
     ${ex.sets.map((st,si)=>`
       <div class="exset">
@@ -778,13 +901,18 @@ function renderEjercicio(ex, idx){
     <div class="row" style="gap:6px;margin-top:2px;">
       <button class="btn btn-small btn-ghost" data-addset="${idx}">+ serie</button>
       ${ex.sets.length>1? `<button class="btn btn-small btn-ghost" data-delset="${idx}">− serie</button>`:""}
-    </div>
-  </div>`;
+    </div>`;
 }
 
+/* En modo rápido se hacen los cuatro primeros bloques: una superserie es un
+   bloque, así que no se parte por la mitad. */
 function currentEjercicios(){
   const s = state.sesionActual;
-  return s.modoRapido ? s.ejercicios.slice(0,3) : s.ejercicios;
+  if(!s.modoRapido) return s.ejercicios;
+  const bloques = bloquesDe(s.ejercicios).slice(0, BLOQUES_RAPIDO);
+  const lista = [];
+  bloques.forEach(b=> b.ejercicios.forEach(({ex})=> lista.push(ex)));
+  return lista;
 }
 
 function onSetInput(e){
@@ -809,9 +937,21 @@ function onSetCheck(e){
     if(st.repes==="" && st.sugRepes!=="" && st.sugRepes!=null) st.repes = String(st.sugRepes);
   }
   st.done = !st.done;
+  if(st.done){
+    // La hora de cada serie: con esto se sabe cuándo se abandonó una sesión.
+    st.t = Date.now();
+    state.sesionActual.ultimaSerie = st.t;
+  }
   saveState();
   if(st.done){
-    startRestTimer(ex.descanso_seg);
+    /* En una superserie el descanso va al terminar la pareja: marcar el
+       primero no arranca nada. */
+    const bloque = bloquesDe(lista).find(b=> b.ejercicios.some(x=> x.idx === exIdx));
+    const ultimoDelBloque = !bloque || bloque.ejercicios[bloque.ejercicios.length-1].idx === exIdx;
+    if(ultimoDelBloque){
+      const descanso = Math.max(...bloque.ejercicios.map(({ex:e2})=> e2.descanso_seg));
+      startRestTimer(descanso);
+    }
   }
   RENDERERS.sesion();
 }
@@ -870,53 +1010,114 @@ function stopRestTimer(){
 /* "El gym está lleno" y "me duele X" están en sus notas: la web tiene que
    dejar cambiar el ejercicio o saltarlo, no obligar a seguir el guion. */
 function ejerciciosDisponibles(){
-  const vistos = new Map();
-  [RUTINA_NORMAL, RUTINA_OBRA].forEach(rutina=>{
-    DIAS_ORDEN.forEach(dk=>{
-      const dia = rutina.dias[dk];
-      if(!dia || !dia.ejercicios) return;
-      dia.ejercicios.forEach(e=>{ if(!vistos.has(e.id)) vistos.set(e.id, e.nombre); });
-    });
-  });
-  return [...vistos.entries()].map(([id,nombre])=>({id,nombre}))
+  return [...catalogoEjercicios().values()]
+    .map(e=>({id:e.id, nombre:e.nombre}))
     .sort((a,b)=> a.nombre.localeCompare(b.nombre,"es"));
+}
+
+/* Un aviso con botón: lo que se acaba de hacer se puede deshacer durante
+   unos segundos. Saltar o cambiar un ejercicio sin querer pasa, y rehacerlo
+   a mano en mitad de la sesión es insufrible. */
+function toastAccion(mensaje, etiqueta, alPulsar, ms){
+  const root = document.getElementById("toastRoot");
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.innerHTML = `<span></span>
+    <button class="btn btn-small btn-primary" style="margin-top:8px;width:100%;">${escapeHtml(etiqueta)}</button>`;
+  el.querySelector("span").textContent = mensaje;
+  el.querySelector("button").addEventListener("click", ()=>{
+    el.remove();
+    alPulsar();
+  });
+  root.appendChild(el);
+  setTimeout(()=>{ el.remove(); }, ms||6000);
+}
+
+// Foto de los ejercicios antes de tocarlos, para poder volver atrás.
+function prepararDeshacer(mensaje){
+  const antes = JSON.parse(JSON.stringify(state.sesionActual.ejercicios));
+  return ()=> toastAccion(mensaje, "Deshacer", ()=>{
+    state.sesionActual.ejercicios = antes;
+    saveState();
+    RENDERERS.sesion();
+  }, 6000);
+}
+
+/* Si uno de los dos de una superserie se cambia o se salta, el otro se queda
+   como ejercicio normal: no hay con quién alternar. */
+function romperSuperserie(etiqueta){
+  if(!etiqueta) return;
+  state.sesionActual.ejercicios.forEach(ex=>{
+    if(ex.superserie === etiqueta) ex.superserie = null;
+  });
 }
 
 function cambiarEjercicio(idx){
   const actual = state.sesionActual.ejercicios[idx];
+  const sugeridos = [];
+  (actual.alternativas || []).forEach(id=>{ if(id !== actual.id) sugeridos.push(id); });
+  if(actual.alterna_con && actual.alterna_con !== actual.id) sugeridos.push(actual.alterna_con);
+  const vistos = new Set(sugeridos);
+  const resto = ejerciciosDisponibles().filter(e=> e.id !== actual.id && !vistos.has(e.id));
+
+  const boton = (id, destacado)=>{
+    const e = datosEjercicio(id) || {id, nombre:id};
+    return `<button class="btn ${destacado? "btn-primary":""}" data-nuevo="${escapeHtml(id)}"
+      style="justify-content:flex-start;margin-bottom:8px;min-height:48px;">${escapeHtml(e.nombre)}</button>`;
+  };
+
   showModal(`
     <h2>Cambiar ejercicio</h2>
     <p class="muted" style="font-size:.85rem;">
-      En vez de ${escapeHtml(actual.nombre)}. Se mantienen las series y el rango.
+      En vez de ${escapeHtml(actual.nombre)}. Se mantienen las series y el rango; el que elijas es el cambio.
     </p>
-    ${ejerciciosDisponibles().filter(e=> e.id !== actual.id).map(e=>
-      `<button class="btn" data-nuevo="${e.id}" style="justify-content:flex-start;margin-bottom:8px;">${escapeHtml(e.nombre)}</button>`
-    ).join("")}
+    ${sugeridos.length? `<div class="eyebrow" style="margin-bottom:8px;">Para este hueco</div>
+      ${sugeridos.map(id=> boton(id, true)).join("")}
+      <div class="eyebrow" style="margin:16px 0 8px;">Cualquier otro</div>` : ""}
+    ${resto.map(e=> boton(e.id, false)).join("")}
     <button class="btn btn-ghost" id="mCerrar">Cerrar</button>
   `);
   document.getElementById("mCerrar").addEventListener("click", closeModal);
   document.querySelectorAll("[data-nuevo]").forEach(b=>{
     b.addEventListener("click", ()=>{
-      const nuevo = ejerciciosDisponibles().find(e=> e.id === b.dataset.nuevo);
+      const nuevo = datosEjercicio(b.dataset.nuevo) || {id:b.dataset.nuevo, nombre:b.dataset.nuevo};
+      const avisar = prepararDeshacer("Cambiado a " + nuevo.nombre + ".");
+      romperSuperserie(actual.superserie);
       actual.id = nuevo.id;
       actual.nombre = nuevo.nombre;
       actual.tipo = tipoEjercicio(nuevo.id);
+      actual.nota = nuevo.nota || null;
+      actual.alternativas = (nuevo.alternativas || []).slice();
       // Las sugerencias eran del ejercicio anterior: se recalculan.
-      actual.sets = sugerenciaSets({id:actual.id, series:actual.sets.length, repes:actual.repes});
+      actual.sets = sugerenciaSets({id:actual.id, series:actual.sets.length, repes:actual.repes, peso_inicial:nuevo.peso_inicial});
       saveState();
       closeModal();
       RENDERERS.sesion();
-      toast("Cambiado a "+nuevo.nombre+".");
+      avisar();
     });
   });
 }
 
 function saltarEjercicio(idx){
   const ex = state.sesionActual.ejercicios[idx];
-  state.sesionActual.ejercicios.splice(idx, 1);
-  saveState();
-  RENDERERS.sesion();
-  toast(ex.nombre+" saltado. No pasa nada.");
+  showModal(`
+    <h2>¿Saltar ${escapeHtml(ex.nombre)}?</h2>
+    <p class="muted">Se queda sin hacer hoy. No pasa nada, pero que sea porque tú quieres.</p>
+    <div class="row" style="margin-top:14px;">
+      <button class="btn btn-ghost col" id="mCerrar">Cancelar</button>
+      <button class="btn col btn-danger" id="mSaltar">Saltar</button>
+    </div>`, {center:true});
+  document.getElementById("mCerrar").addEventListener("click", closeModal);
+  document.getElementById("mSaltar").addEventListener("click", ()=>{
+    const avisar = prepararDeshacer(ex.nombre + " saltado.");
+    romperSuperserie(ex.superserie);
+    const pos = state.sesionActual.ejercicios.indexOf(ex);
+    if(pos >= 0) state.sesionActual.ejercicios.splice(pos, 1);
+    saveState();
+    closeModal();
+    RENDERERS.sesion();
+    avisar();
+  });
 }
 
 function explicarSugerencia(ex){
@@ -952,6 +1153,7 @@ function showTecnica(exId){
   }else{
     body = `
       <ul>${t.claves.map(c=>`<li>${escapeHtml(c)}</li>`).join("")}</ul>
+      ${t.notar? `<p><b>Qué notar:</b> ${escapeHtml(t.notar)}</p>`:""}
       ${t.error? `<p><b>Error típico:</b> ${escapeHtml(t.error)}</p>`:""}
       ${t.seguridad? `<p><b>Seguridad:</b> ${escapeHtml(t.seguridad)}</p>`:""}
       ${t.nota? `<p class="muted"><b>Nota:</b> ${escapeHtml(t.nota)}</p>`:""}
@@ -961,8 +1163,21 @@ function showTecnica(exId){
   document.getElementById("mCerrar").addEventListener("click", closeModal);
 }
 
-function terminarSesion(){
+/* La duración es hasta la última serie, no hasta que te acuerdas de pulsar
+   terminar: ocho de trece sesiones se quedaron abiertas horas o días, y una
+   de 10.661 minutos no es un entreno, es un olvido. */
+function minutosDeSesion(s){
+  if(!s.inicio) return null;
+  const ref = s.ultimaSerie || s.inicio;
+  return Math.max(1, Math.round((ref - s.inicio)/60000) + 5);
+}
+
+function terminarSesion(){ cerrarSesion({}); }
+
+function cerrarSesion(opciones){
+  const automatico = !!(opciones && opciones.automatico);
   const s = state.sesionActual;
+  if(!s) return;
   stopRestTimer();
   soltarWakeLock();
   const subenPeso = [];
@@ -980,9 +1195,9 @@ function terminarSesion(){
       setsGuardables.length>=ex.series && series.every(st=>st.repes>=high);
     if(todasAlTope){
       const pesoUsado = Math.max(...series.map(st=>st.peso));
-      const hasta = pesoUsado + incrementoPara(ex.id, ex.tipo);
+      const hasta = pesoUsado + incrementoPara(ex.id);
       state.subirPeso[ex.id] = {desde:pesoUsado, hasta};
-      subenPeso.push(ex.nombre+" → "+hasta+" kg");
+      subenPeso.push(ex.nombre+" → "+coma(hasta)+" kg");
     } else {
       state.subirPeso[ex.id] = null;
     }
@@ -994,11 +1209,19 @@ function terminarSesion(){
       ejercicios:ejerciciosHechos, series:seriesHechas, rapida:!!s.modoRapido,
       nota: (s.nota||"").trim(),
       volumen: Math.round(volumen),
-      minutos: s.inicio ? Math.round((Date.now()-s.inicio)/60000) : null
+      minutos: minutosDeSesion(s)
     }, porEjercicio);
   }
   state.sesionActual = null;
   saveState();
+
+  if(automatico){
+    toast(ejerciciosHechos
+      ? `Cerré tu sesión del ${fmtFecha(s.fecha)}: ${seriesHechas} series guardadas.`
+      : `Cerré tu sesión del ${fmtFecha(s.fecha)}, que se quedó abierta sin series.`, 8000);
+    return;
+  }
+
   switchScreen("hoy");
   if(subenPeso.length){
     toast("Sesión guardada. Sube el peso: "+subenPeso.join(" · "), 5000);
@@ -1007,6 +1230,26 @@ function terminarSesion(){
   }else{
     toast("Sesión cerrada sin series registradas.");
   }
+}
+
+/* Una sesión sin tocar en tres horas no es una sesión en curso: o se guarda
+   con lo que hiciste o se tira, pero no se queda abierta contaminando la
+   duración media y el "tienes una sesión abierta" de mañana. */
+const HORAS_ABANDONO = 3;
+
+function revisarSesionAbandonada(){
+  const s = state.sesionActual;
+  if(!s) return false;
+  const ref = s.ultimaSerie || s.inicio;
+  if(!ref || (Date.now() - ref) < HORAS_ABANDONO*3600000) return false;
+  const hechas = s.ejercicios.reduce((t,ex)=> t + ex.sets.filter(st=>st.done).length, 0);
+  if(hechas){
+    cerrarSesion({automatico:true});
+  } else {
+    state.sesionActual = null;
+    saveState();
+  }
+  return true;
 }
 
 /* ============================= MODAL ============================= */
@@ -1093,41 +1336,21 @@ RENDERERS.progreso = function(){
       ` : `<p class="muted">Registra alguna sesión para ver la gráfica.</p>`}
     </div>
 
-    <div class="card">
-      <h2>Medidas (cada 2 meses)</h2>
-      <div class="grid3" style="margin-bottom:8px;">
-        <input type="text" inputmode="decimal" id="mBrazo" placeholder="Brazo cm">
-        <input type="text" inputmode="decimal" id="mPecho" placeholder="Pecho cm">
-        <input type="text" inputmode="decimal" id="mMuslo" placeholder="Muslo cm">
-      </div>
-      <div class="grid2" style="margin-bottom:8px;">
-        <input type="text" inputmode="decimal" id="mGemelo" placeholder="Gemelo cm">
-        <input type="text" inputmode="decimal" id="mAntebrazo" placeholder="Antebrazo cm">
-      </div>
-      <button class="btn btn-primary btn-small" id="btnAddMedidas">Guardar medidas</button>
-      ${Datos.medidas.length>1 ? `
-        <div style="margin-top:16px;">
-          <label for="selMedida">Ver evolución</label>
-          <select id="selMedida">
-            <option value="gemelo">Gemelo</option>
-            <option value="antebrazo">Antebrazo</option>
-            <option value="brazo">Brazo</option>
-            <option value="pecho">Pecho</option>
-            <option value="muslo">Muslo</option>
-          </select>
-          <div id="chartMedida" style="margin-top:10px;"></div>
-        </div>` : ""}
-      ${Datos.medidas.length? `
-        <table style="margin-top:10px;">
-          <thead><tr><th>Fecha</th><th>Brazo</th><th>Pecho</th><th>Muslo</th><th>Gemelo</th><th>Antebr.</th></tr></thead>
-          <tbody>${Datos.medidas.slice().reverse().map(m=>`<tr><td>${fmtFecha(m.fecha)}</td><td>${escapeHtml(m.brazo||"-")}</td><td>${escapeHtml(m.pecho||"-")}</td><td>${escapeHtml(m.muslo||"-")}</td><td>${escapeHtml(m.gemelo||"-")}</td><td>${escapeHtml(m.antebrazo||"-")}</td></tr>`).join("")}</tbody>
-        </table>` : ""}
-    </div>
+    ${cardMusculosHTML()}
+
+    ${cardMedidasHTML()}
 
     <div class="card">
       <h2>Sesiones hechas</h2>
       ${Datos.sesiones.length ? `
-        <p class="muted" style="font-size:.8rem;">${Datos.sesiones.length} sesiones registradas. Solo el registro, sin rachas ni culpas.</p>
+        <p class="muted" style="font-size:.8rem;">${Datos.sesiones.length} sesiones registradas. Solo el registro, sin rachas ni culpas.${(()=>{
+          /* Las de más de 4 horas son sesiones que se quedaron abiertas, no
+             entrenos: fuera de la media. */
+          const buenas = Datos.sesiones.filter(x=> x.minutos && x.minutos <= 240);
+          if(!buenas.length) return "";
+          const media = Math.round(buenas.reduce((t,x)=> t + x.minutos, 0)/buenas.length);
+          return ` Duración media: ${media} min.`;
+        })()}</p>
         <p class="muted" style="font-size:.78rem;">Toca una para verla o corregirla.</p>
         <table><tbody>
           ${Datos.sesiones.slice(-12).reverse().map(ses=>`
@@ -1212,34 +1435,7 @@ RENDERERS.progreso = function(){
     drawSel();
   }
 
-  const selMedida = document.getElementById("selMedida");
-  if(selMedida){
-    const pintar = ()=>{
-      const puntos = Datos.medidas
-        .map(m=>({v:aNumero(m[selMedida.value]), fecha:m.fecha}))
-        .filter(p=> !isNaN(p.v));
-      document.getElementById("chartMedida").innerHTML =
-        puntos.length>1 ? svgLineChart(puntos, {minSpan:2})
-                        : `<p class="muted" style="font-size:.85rem;">Hacen falta dos medidas para ver la evolución.</p>`;
-    };
-    selMedida.addEventListener("change", pintar);
-    pintar();
-  }
-
-  document.getElementById("btnAddMedidas").addEventListener("click", ()=>{
-    const leer = id=>{
-      const n = aNumero(document.getElementById(id).value);
-      return isNaN(n) ? null : n;
-    };
-    const m = {
-      fecha: hoy,
-      brazo: leer("mBrazo"), pecho: leer("mPecho"), muslo: leer("mMuslo"),
-      gemelo: leer("mGemelo"), antebrazo: leer("mAntebrazo")
-    };
-    Datos.añadirMedidas(m);
-    RENDERERS.progreso();
-    toast("Medidas guardadas.");
-  });
+  engancharMedidas();
 
   el.querySelectorAll("[data-sesion-id]").forEach(fila=>{
     fila.addEventListener("click", ()=> verSesion(Number(fila.dataset.sesionId)));
@@ -1259,7 +1455,7 @@ RENDERERS.progreso = function(){
   });
 
   document.getElementById("btnCalendario").addEventListener("click", ()=>{
-    Avisos.descargarCalendario(state.modo);
+    Avisos.descargarCalendario();
     toast("Abre el archivo descargado para añadirlo a tu calendario.", 5000);
   });
 
@@ -1374,6 +1570,212 @@ function verSesion(id){
     closeModal();
     RENDERERS.progreso();
     toast("Sesión borrada.");
+  });
+}
+
+/* Series por músculo y semana. Es la cuenta que dice si el plan se está
+   cumpliendo de verdad: entrenar mucho no sirve si una parte se queda a
+   medias semana tras semana. */
+function cardMusculosHTML(){
+  const filas = Datos.seriesPorMusculo(4, todayStr());
+  if(!filas.some(f=> f.media > 0)){
+    return `<div class="card">
+      <h2>Series por músculo</h2>
+      <p class="muted">Cuando haya cuatro semanas de sesiones, aquí sale cuánto le toca a cada parte.</p>
+    </div>`;
+  }
+  const tope = Math.max(...filas.map(f=> Math.max(f.media, f.objetivo)));
+  const barras = filas.map(f=>{
+    const flojo = f.media < f.objetivo*0.7;
+    const ancho = Math.max(2, Math.round((f.media/tope)*100));
+    const marca = Math.round((f.objetivo/tope)*100);
+    return `
+      <div class="musculo">
+        <div class="row" style="justify-content:space-between;">
+          <span>${escapeHtml(f.nombre)}</span>
+          <span class="muted" style="font-variant-numeric:tabular-nums;">${coma(f.media)} / ${coma(f.objetivo)}</span>
+        </div>
+        <div class="carril">
+          <div class="relleno${flojo? " flojo":""}" style="width:${ancho}%;"></div>
+          <div class="marca" style="left:${marca}%;"></div>
+        </div>
+      </div>`;
+  }).join("");
+  return `
+    <div class="card">
+      <h2>Series por músculo</h2>
+      <p class="muted" style="font-size:.8rem;">Media por semana de las últimas 4 semanas completas. La raya es lo que toca.</p>
+      <div style="margin-top:14px;">${barras}</div>
+      <p class="muted" style="font-size:.78rem;margin:12px 0 0;">Objetivo con ${SESIONES_SEMANA} sesiones por semana. En ámbar, lo que va por debajo del 70 %.</p>
+    </div>`;
+}
+
+/* ---------- Medidas ---------- */
+
+// Las medidas antiguas tenían "brazo" y "muslo" a secas: siguen valiendo.
+function valorMedida(m, clave){
+  if(!m) return NaN;
+  const directo = aNumero(m[clave]);
+  if(!isNaN(directo)) return directo;
+  if(clave === "brazo_contraido_izq" || clave === "brazo_contraido_der") return aNumero(m.brazo);
+  if(clave === "muslo_alto_izq" || clave === "muslo_alto_der") return aNumero(m.muslo);
+  return NaN;
+}
+
+/* Método de la Marina de EE. UU. para hombre, en centímetros. Es una
+   estimación con ±3 puntos de error: sirve para ver la tendencia, no para
+   presumir del número. */
+function grasaCorporal(m){
+  const cintura = valorMedida(m, "cintura"), cuello = valorMedida(m, "cuello");
+  if(isNaN(cintura) || isNaN(cuello) || cintura <= cuello) return null;
+  const v = 495/(1.0324 - 0.19077*Math.log10(cintura - cuello) + 0.15456*Math.log10(PERFIL.altura_cm)) - 450;
+  return Math.round(v*10)/10;
+}
+
+// El pesaje más cercano a esa fecha, para la masa magra.
+function pesoCercanoA(fecha){
+  if(!Datos.pesajes.length) return null;
+  let mejor = Datos.pesajes[0];
+  Datos.pesajes.forEach(p=>{
+    if(Math.abs(daysBetween(p.fecha, fecha)) < Math.abs(daysBetween(mejor.fecha, fecha))) mejor = p;
+  });
+  return mejor;
+}
+
+function objetivoDeCampo(clave, meta){
+  const base = clave.replace(/_(izq|der)$/, "");
+  return meta[base] != null ? meta[base] : null;
+}
+
+function cardMedidasHTML(){
+  const medidas = Datos.medidas;
+  const ultima = medidas.length ? medidas[medidas.length-1] : null;
+  const anterior = medidas.length > 1 ? medidas[medidas.length-2] : null;
+  const grasa = grasaCorporal(ultima);
+  const peso = ultima ? pesoCercanoA(ultima.fecha) : null;
+  const magra = (grasa != null && peso) ? Math.round(peso.kg*(1-grasa/100)*10)/10 : null;
+  const hombros = valorMedida(ultima, "hombros"), cintura = valorMedida(ultima, "cintura");
+  const ratio = (!isNaN(hombros) && !isNaN(cintura) && cintura) ? (hombros/cintura).toFixed(2).replace(".", ",") : null;
+
+  const todos = MEDIDAS_CAMPOS.flatMap(g=> g.campos);
+  const tabla = ultima ? `
+    <div style="overflow-x:auto;margin-top:14px;">
+      <table>
+        <thead><tr><th>Medida</th><th>Ahora</th><th>Δ</th><th>${MEDIDAS_OBJETIVO.proporcionado.plazo}</th><th>${MEDIDAS_OBJETIVO.estetico.plazo}</th></tr></thead>
+        <tbody>
+          ${todos.map(c=>{
+            const v = valorMedida(ultima, c.clave);
+            if(isNaN(v)) return "";
+            const prev = valorMedida(anterior, c.clave);
+            const dif = isNaN(prev) ? null : Math.round((v-prev)*10)/10;
+            const op = objetivoDeCampo(c.clave, MEDIDAS_OBJETIVO.proporcionado);
+            const oe = objetivoDeCampo(c.clave, MEDIDAS_OBJETIVO.estetico);
+            return `<tr>
+              <td>${escapeHtml(c.nombre)}</td>
+              <td>${coma(v)}</td>
+              <td class="muted">${dif===null? "—" : (dif>0? "+":"")+coma(dif)}</td>
+              <td class="muted">${op==null? "—" : coma(op)}</td>
+              <td class="muted">${oe==null? "—" : coma(oe)}</td>
+            </tr>`;
+          }).join("")}
+        </tbody>
+      </table>
+    </div>` : "";
+
+  const campos = MEDIDAS_CAMPOS.map(g=>`
+    <div class="eyebrow" style="margin:16px 0 8px;">${escapeHtml(g.grupo)}</div>
+    ${g.campos.map(c=>{
+      const prev = valorMedida(ultima, c.clave);
+      return `<div class="field" style="margin-bottom:10px;">
+        <label for="med_${c.clave}">${escapeHtml(c.nombre)}${isNaN(prev)? "" : ` <span class="muted" style="font-weight:400;">· última ${coma(prev)}</span>`}</label>
+        <input type="text" inputmode="decimal" id="med_${c.clave}" data-medida="${c.clave}" placeholder="cm">
+        <span class="muted" style="font-size:.74rem;">${escapeHtml(c.como)}</span>
+      </div>`;
+    }).join("")}`).join("");
+
+  return `
+    <div class="card" id="cardMedidas">
+      <h2>Medidas</h2>
+      ${ultima? `
+        <div class="kpi">
+          <span class="muted">Última: ${fmtFecha(ultima.fecha)}</span>
+          <b>${grasa==null? "—" : coma(grasa)+" %"} <span class="muted" style="font-size:.85rem;font-weight:600;">de grasa ±3</span></b>
+        </div>
+        <div class="muted" style="font-size:.8rem;margin-top:4px;">
+          ${magra!=null? `Masa magra ≈ ${coma(magra)} kg (con ${coma(peso.kg)} kg del ${fmtFecha(peso.fecha)}). ` : ""}
+          ${ratio? `Hombros ÷ cintura: ${ratio} — el objetivo estético es 1,57.` : ""}
+        </div>
+        ${ultima.nota? `<p class="muted" style="font-size:.78rem;margin-top:8px;">${escapeHtml(ultima.nota)}</p>`:""}
+      ` : `<p class="muted">Aún no hay ninguna medida apuntada.</p>`}
+
+      ${tabla}
+
+      ${medidas.length>1 ? `
+        <div style="margin-top:16px;">
+          <label for="selMedida">Ver evolución</label>
+          <select id="selMedida">
+            ${todos.map(c=>`<option value="${c.clave}">${escapeHtml(c.nombre)}</option>`).join("")}
+          </select>
+          <div id="chartMedida" style="margin-top:10px;"></div>
+        </div>` : ""}
+
+      <details style="margin-top:16px;">
+        <summary>Apuntar medidas nuevas</summary>
+        <div class="body">
+          <p class="muted" style="font-size:.82rem;">${escapeHtml(MEDIDAS_GENERAL)}</p>
+          <div class="field"><label for="medFecha">Fecha</label>
+            <input type="date" id="medFecha" value="${todayStr()}"></div>
+          ${campos}
+          <div class="field" style="margin-top:12px;">
+            <label for="medNota">Nota (condiciones)</label>
+            <textarea id="medNota" rows="2" placeholder="En ayunas, sin entrenar, cinta flexible..."></textarea>
+          </div>
+          <button class="btn btn-primary" id="btnAddMedidas">Guardar medidas</button>
+          <p class="muted" style="font-size:.78rem;margin-top:8px;">Lo que dejes en blanco no se guarda: no hace falta medirlo todo cada vez.</p>
+        </div>
+      </details>
+    </div>`;
+}
+
+function engancharMedidas(){
+  const selMedida = document.getElementById("selMedida");
+  if(selMedida){
+    const pintar = ()=>{
+      const puntos = Datos.medidas
+        .map(m=>({v: valorMedida(m, selMedida.value), fecha:m.fecha}))
+        .filter(p=> !isNaN(p.v));
+      document.getElementById("chartMedida").innerHTML =
+        puntos.length>1 ? svgLineChart(puntos, {minSpan:2})
+                        : `<p class="muted" style="font-size:.85rem;">Hacen falta dos medidas de esto para ver la evolución.</p>`;
+    };
+    selMedida.addEventListener("change", pintar);
+    pintar();
+  }
+
+  const btn = document.getElementById("btnAddMedidas");
+  if(!btn) return;
+  btn.addEventListener("click", ()=>{
+    const fecha = document.getElementById("medFecha").value || todayStr();
+    const m = {fecha};
+    let algo = false;
+    document.querySelectorAll("[data-medida]").forEach(inp=>{
+      const n = aNumero(inp.value);
+      if(!isNaN(n)){ m[inp.dataset.medida] = n; algo = true; }
+    });
+    const nota = document.getElementById("medNota").value.trim();
+    if(nota) m.nota = nota;
+    if(!algo){ toast("No has puesto ninguna medida."); return; }
+
+    /* Una medida que ya existe en esa fecha se completa, no se pisa: si
+       mides el cuello por la tarde no quieres perder lo de la mañana. */
+    const previa = Datos.medidas.find(x=> x.fecha === fecha);
+    Datos.añadirMedidas(previa ? Object.assign({}, previa, m) : m);
+    // La próxima toca a las 10 semanas.
+    const prox = new Date(fecha + "T12:00:00");
+    prox.setDate(prox.getDate() + 70);
+    state.proximasMedidas = prox.toISOString().slice(0,10);
+    RENDERERS.progreso();
+    toast("Medidas guardadas.");
   });
 }
 
@@ -1565,6 +1967,10 @@ let filtroAlimento = "";
 /* Normalmente se anota lo de hoy, pero la cena de ayer se apunta al día
    siguiente más veces de las que uno quiere admitir. null = hoy. */
 let diaComida = null;
+/* Si estabas apuntando cosas del catálogo, al repintar la pantalla no se
+   vuelve a cerrar: anotar dos alimentos seguidos no puede costar cuatro
+   toques. */
+let catalogoAbierto = false;
 
 // Sin tildes ni mayúsculas: a las 6:00 nadie escribe "plátano" con tilde.
 function normalizar(t){
@@ -1699,6 +2105,29 @@ function proteinaDe(fecha){
 
 function proteinaHoy(){ return proteinaDe(todayStr()); }
 
+/* Las cuatro comidas del día, marcadas o no. Cada una marcada es una fila
+   normal de comida (con su proteína y sus kcal), así que el contador, el
+   histórico y la copia de seguridad siguen funcionando igual. */
+function comidasDelPlan(fecha){
+  const marcadas = {};
+  Datos.comidasDe(fecha).forEach(c=>{ if(c.plan) marcadas[c.plan] = c; });
+  return marcadas;
+}
+
+function alternarComida(fecha, comida){
+  const hechas = comidasDelPlan(fecha);
+  if(hechas[comida.id]){
+    Datos.borrarComida(hechas[comida.id].id);
+    return false;
+  }
+  Datos.añadirComida({
+    fecha, plan: comida.id, nombre: comida.nombre,
+    proteina: comida.proteina_g, kcal: comida.kcal,
+    hora: new Date().toTimeString().slice(0,5)
+  });
+  return true;
+}
+
 function ayerStr(){
   const d = new Date(todayStr() + "T12:00:00");
   d.setDate(d.getDate() - 1);
@@ -1752,31 +2181,54 @@ RENDERERS.comida = function(){
   const fecha = diaComida || todayStr();
   const esHoy = fecha === todayStr();
   const dia = proteinaDe(fecha);
-  const pct = Math.min(100, Math.round((dia.gramos/objetivo("proteina_objetivo_g"))*100));
+  const hechas = comidasDelPlan(fecha);
+  const sueltos = dia.filas.filter(c=> !c.plan);
+  const metaProte = objetivo("proteina_objetivo_g");
+  const metaKcal = objetivo("calorias_objetivo");
+  const cuantas = COMIDAS_DIA.filter(c=> hechas[c.id]).length;
+  const pct = Math.min(100, Math.round((cuantas/COMIDAS_DIA.length)*100));
 
   el.innerHTML = `
     <div class="card">
-      <h2>Proteína de ${esHoy? "hoy" : "ayer"}</h2>
+      <h2>Comidas de ${esHoy? "hoy" : "ayer"}</h2>
       <div class="switch2" style="margin-bottom:14px;">
         <button data-dia-comida="hoy" class="${esHoy?"active":""}">HOY</button>
         <button data-dia-comida="ayer" class="${esHoy?"":"active"}">AYER</button>
       </div>
       <div class="kpi">
-        <b style="font-size:2.4rem;color:${dia.gramos>=objetivo("proteina_objetivo_g")?'var(--volt)':'var(--ink)'};">${Math.round(dia.gramos)}<span class="muted" style="font-size:1.1rem;font-weight:600;"> / ${objetivo("proteina_objetivo_g")} g</span></b>
-        <span class="muted" style="font-size:.8rem;">${Math.round(dia.gramos/objetivo("proteina_objetivo_g")*100)}%</span>
+        <b style="font-size:2.4rem;">${cuantas}<span class="muted" style="font-size:1.1rem;font-weight:600;"> / ${COMIDAS_DIA.length}</span></b>
+        <span class="muted" style="font-size:.8rem;text-align:right;">
+          ${Math.round(dia.gramos)} g de ${metaProte}<br>${Math.round(dia.kcal)} kcal de ${metaKcal}
+        </span>
       </div>
-      <div class="progress" style="margin:12px 0 10px;">
-        <div style="width:${pct}%;"></div>
-      </div>
-      <div class="muted" style="font-size:.8rem;">${dia.kcal} kcal de ${objetivo("calorias_objetivo")} objetivo</div>
-      ${!dia.filas.length && !esHoy ? `
-        <p class="muted" style="font-size:.82rem;margin:12px 0 0;">Ayer no quedó nada apuntado. Lo que recuerdes, añádelo abajo.</p>` : ""}
-      ${dia.filas.length? `
+      <div class="progress" style="margin:12px 0 16px;"><div style="width:${pct}%;"></div></div>
+
+      ${COMIDAS_DIA.map(c=>{
+        const hecha = !!hechas[c.id];
+        return `
+        <button class="comida${hecha? " hecha":""}" data-plan="${escapeHtml(c.id)}">
+          <span class="tick">${hecha? "✓" : "○"}</span>
+          <span class="txt">
+            <b>${escapeHtml(c.nombre)} <span class="muted" style="font-weight:400;">· ${escapeHtml(c.cuando)}</span></b>
+            <span class="muted">${escapeHtml(c.que)}</span>
+          </span>
+          <span class="num">${c.proteina_g} g<br><span class="muted">${c.kcal}</span></span>
+        </button>`;
+      }).join("")}
+
+      <p class="muted" style="font-size:.78rem;margin:12px 0 0;">
+        Las cuentas son del plan, aproximadas a propósito: no hay que pesar nada.
+        Las cuatro hechas son ${COMIDAS_DIA.reduce((t,c)=>t+c.proteina_g,0)} g y
+        ${COMIDAS_DIA.reduce((t,c)=>t+c.kcal,0).toLocaleString("es-ES")} kcal. Lo que manda es la báscula.
+      </p>
+
+      ${sueltos.length? `
         <hr>
+        <div class="eyebrow" style="margin-bottom:8px;">Además</div>
         <div style="font-size:.85rem;display:flex;flex-direction:column;gap:6px;">
-          ${dia.filas.map(it=>`
+          ${sueltos.map(it=>`
             <div class="row" style="justify-content:space-between;align-items:center;">
-              <span>${it.hora} — ${escapeHtml(it.nombre)} <span class="muted">+${it.proteina} g</span></span>
+              <span>${escapeHtml(it.nombre)} <span class="muted">+${coma(it.proteina)} g</span></span>
               <button class="item-x" data-remove="${it.id}" aria-label="Quitar ${escapeHtml(it.nombre)}">✕</button>
             </div>`).join("")}
         </div>` : ""}
@@ -1784,38 +2236,38 @@ RENDERERS.comida = function(){
 
     ${cardSemanaProteinaHTML()}
 
-    <div class="card">
-      <h2>Añadir ${esHoy? "comida" : "a ayer"}</h2>
-      <input type="search" id="buscarAlimento" placeholder="Buscar: pollo, yogur, avena..."
-        value="${escapeHtml(filtroAlimento)}" aria-label="Buscar alimento">
-      <div id="listaAlimentos" style="margin-top:14px;"></div>
-      <div class="row" style="margin-top:12px;">
-        <button class="btn btn-ghost btn-small col" id="btnOtroAlimento">Comida suelta</button>
-        <button class="btn btn-ghost btn-small col" id="btnNuevoAlimento">+ alimento fijo</button>
+    <details id="dCatalogo"${catalogoAbierto? " open":""}>
+      <summary>Apuntar algo más</summary>
+      <div class="body">
+        <p class="muted" style="font-size:.82rem;">
+          Para el día que te sales del plan o quieres afinar: productos del Mercadona
+          con raciones de verdad. Si tu etiqueta dice otra cosa, toca el lápiz.
+        </p>
+        <input type="search" id="buscarAlimento" placeholder="Buscar: pollo, yogur, avena..."
+          value="${escapeHtml(filtroAlimento)}" aria-label="Buscar alimento">
+        <div id="listaAlimentos" style="margin-top:14px;"></div>
+        <div class="row" style="margin-top:12px;">
+          <button class="btn btn-ghost btn-small col" id="btnOtroAlimento">Comida suelta</button>
+          <button class="btn btn-ghost btn-small col" id="btnNuevoAlimento">+ alimento fijo</button>
+        </div>
       </div>
-      <p class="muted" style="font-size:.78rem;margin:10px 0 0;">
-        Raciones y valores orientativos del Mercadona. Si tu etiqueta dice otra cosa,
-        toca el lápiz y se guarda tu valor para siempre.
-      </p>
-    </div>
+    </details>
 
     <details>
-      <summary>Menús guardados</summary>
+      <summary>Menús y plan B</summary>
       <div class="body">
-        <h3>Día de gym entre semana</h3>
-        <table><tbody>${MENUS.dia_gym.map(m=>`<tr><td class="muted" style="white-space:nowrap;">${m.hora}</td><td>${escapeHtml(m.que)}</td></tr>`).join("")}</tbody></table>
+        <h3>Día normal</h3>
+        <table><tbody>${MENUS.dia_gym.map(m=>`<tr><td class="muted" style="white-space:nowrap;">${escapeHtml(m.hora)}</td><td>${escapeHtml(m.que)}</td></tr>`).join("")}</tbody></table>
         <h3 style="margin-top:12px;">Lunes con prisa</h3>
         <p><b>Problema:</b> ${escapeHtml(MENUS.lunes_prisa.problema)}</p>
         <p><b>Solución:</b> ${escapeHtml(MENUS.lunes_prisa.solucion)}</p>
         <p><b>Plan B:</b> ${escapeHtml(MENUS.lunes_prisa.plan_b)}</p>
-        <h3 style="margin-top:12px;">Martes / jueves noche</h3>
+        <h3 style="margin-top:12px;">Noche de llegar tarde</h3>
         <p><b>Problema:</b> ${escapeHtml(MENUS.martes_jueves.problema)}</p>
         <p><b>Solución:</b> ${escapeHtml(MENUS.martes_jueves.solucion)}</p>
         <p><b>Al llegar:</b> ${escapeHtml(MENUS.martes_jueves.al_llegar)}</p>
-        <h3 style="margin-top:12px;">Domingo</h3>
-        <table><tbody>${MENUS.domingo.map(m=>`<tr><td class="muted" style="white-space:nowrap;">${m.hora}</td><td>${escapeHtml(m.que)}</td></tr>`).join("")}</tbody></table>
         <h3 style="margin-top:12px;">Salvavidas — siempre a mano</h3>
-        <ul>${MENUS.salvavidas.map(s=>`<li>${escapeHtml(s)}</li>`).join("")}</ul>
+        <ul>${MENUS.salvavidas.map(x=>`<li>${escapeHtml(x)}</li>`).join("")}</ul>
       </div>
     </details>
 
@@ -1836,10 +2288,16 @@ RENDERERS.comida = function(){
 
   pintarListaAlimentos();
 
-  const buscador = document.getElementById("buscarAlimento");
-  buscador.addEventListener("input", ()=>{
-    filtroAlimento = buscador.value;
-    pintarListaAlimentos();   // solo la lista, para no perder el foco al escribir
+  const dCatalogo = document.getElementById("dCatalogo");
+  if(dCatalogo) dCatalogo.addEventListener("toggle", ()=>{ catalogoAbierto = dCatalogo.open; });
+
+  el.querySelectorAll("[data-plan]").forEach(b=>{
+    b.addEventListener("click", ()=>{
+      const comida = COMIDAS_DIA.find(c=> c.id === b.dataset.plan);
+      if(!comida) return;
+      alternarComida(fecha, comida);
+      RENDERERS.comida();
+    });
   });
 
   el.querySelectorAll("[data-dia-comida]").forEach(b=>{
@@ -1849,13 +2307,20 @@ RENDERERS.comida = function(){
     });
   });
 
-  document.getElementById("btnNuevoAlimento").addEventListener("click", ()=> editarAlimento(null));
   el.querySelectorAll("[data-remove]").forEach(b=>{
     b.addEventListener("click", ()=>{
       Datos.borrarComida(Number(b.dataset.remove));
       RENDERERS.comida();
     });
   });
+
+  const buscador = document.getElementById("buscarAlimento");
+  if(buscador) buscador.addEventListener("input", ()=>{
+    filtroAlimento = buscador.value;
+    pintarListaAlimentos();   // solo la lista, para no perder el foco al escribir
+  });
+
+  document.getElementById("btnNuevoAlimento").addEventListener("click", ()=> editarAlimento(null));
 
   document.getElementById("btnOtroAlimento").addEventListener("click", ()=>{
     showModal(`
@@ -1880,6 +2345,7 @@ RENDERERS.comida = function(){
       anotarAlimento(nombre, prote, kcal);
     });
   });
+
   const btnCopiar = document.getElementById("btnCopiarCompra");
   if(btnCopiar) btnCopiar.addEventListener("click", ()=>{
     const txt = COMPRA.mensaje_madre+"\n\n"+
@@ -1915,6 +2381,7 @@ RENDERERS.guia = function(){
         ${Object.keys(TECNICA).map(id=>`
           <h3>${escapeHtml(nombreEjercicio(id))}</h3>
           <ul>${TECNICA[id].claves.map(c=>`<li>${escapeHtml(c)}</li>`).join("")}</ul>
+          ${TECNICA[id].notar? `<p><b>Qué notar:</b> ${escapeHtml(TECNICA[id].notar)}</p>`:""}
           ${TECNICA[id].error? `<p><b>Error típico:</b> ${escapeHtml(TECNICA[id].error)}</p>`:""}
           ${TECNICA[id].seguridad? `<p><b>Seguridad:</b> ${escapeHtml(TECNICA[id].seguridad)}</p>`:""}
           ${TECNICA[id].nota? `<p class="muted">${escapeHtml(TECNICA[id].nota)}</p>`:""}
@@ -2018,7 +2485,7 @@ RENDERERS.check = function(){
   el.innerHTML = `
     <div class="card">
       <h2>Checklist noche anterior</h2>
-      <p class="muted" style="font-size:.82rem;">Marca esto antes de acostarte (domingo, lunes y miércoles, antes de un día de gym).</p>
+      <p class="muted" style="font-size:.82rem;">Marca esto antes de acostarte, la noche de antes de ir.</p>
       ${CHECKLIST_ITEMS.map(it=>`
         <button class="btn ${state.checklist.marcados[it.id]?'btn-good':''}" data-item="${it.id}" style="justify-content:flex-start;margin-bottom:8px;">
           ${state.checklist.marcados[it.id]?'✓':'○'}&nbsp;&nbsp;${escapeHtml(it.txt)}
@@ -2057,6 +2524,9 @@ function avisarDeFallo(mensaje){
 // primera pantalla ya sale con los datos buenos, sin parpadeos.
 Datos.abrir(()=>{
   pedirAlmacenamientoPersistente();
+  Datos.sembrarMedidaInicial();
+  if(!state.proximasMedidas) state.proximasMedidas = "2027-02-15";
+  revisarSesionAbandonada();
   /* Si el móvil cerró la pestaña a mitad del entreno (en el iPhone pasa en
      cuanto abres otra cosa), al volver se vuelve a la sesión, no al inicio:
      estás entre series, no eligiendo qué hacer. */

@@ -35,7 +35,7 @@ describe("Progreso", () => {
 
   test("los récords de ejercicios a peso corporal no rompen la fecha", async () => {
     const texto = await app.pagina.textContent("#screen-progreso");
-    assert.match(texto, /Dominadas/);
+    assert.match(texto, /Jalón al pecho/);
     assert.doesNotMatch(texto, /undefined/);
   });
 

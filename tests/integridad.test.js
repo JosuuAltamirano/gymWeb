@@ -182,6 +182,40 @@ describe("Integridad de la base de datos", () => {
     assert.ok(h.ordenado, "de la más antigua a la más reciente");
   });
 
+  test("una copia con sesiones viejas y nuevas vuelve entera", async () => {
+    const resultado = await app.pagina.evaluate(async () => {
+      // Una del plan antiguo (día fijo) y una de la rotación A/B.
+      Datos.registrarSesion(
+        { fecha: "2026-10-06", nombre: "EMPUJE", diaKey: "martes", modo: "normal",
+          ejercicios: 1, series: 2, rapida: false, volumen: 640, minutos: 70 },
+        [{ ejercicioId: "press_banca", series: [{ peso: 40, repes: 8 }, { peso: 40, repes: 8 }] }]);
+      Datos.registrarSesion(
+        { fecha: "2026-12-03", nombre: "SESIÓN A", diaKey: "A", modo: "ab",
+          ejercicios: 1, series: 1, rapida: false, volumen: 925, minutos: 74 },
+        [{ ejercicioId: "prensa", series: [{ peso: 92.5, repes: 10 }] }]);
+      await new Promise((r) => setTimeout(r, 600));
+
+      const quitar = (d) => { const c = { ...d }; delete c.exportado; return JSON.stringify(c); };
+      const antes = quitar(Datos.instantanea());
+      const copia = JSON.parse(JSON.stringify(Datos.instantanea()));
+      await new Promise((r) => Datos.importar(copia, r));
+      const despues = quitar(Datos.instantanea());
+      const dif = Object.keys(JSON.parse(antes)).filter(k=>
+        JSON.stringify(JSON.parse(antes)[k]) !== JSON.stringify(JSON.parse(despues)[k]));
+      return {
+        dif,
+        iguales: antes === despues,
+        vieja: Datos.sesiones.filter((s) => s.fecha === "2026-10-06").length,
+        nueva: Datos.sesiones.filter((s) => s.fecha === "2026-12-03" && s.diaKey === "A").length,
+        toca: siguienteSesion()
+      };
+    });
+    assert.ok(resultado.iguales, "ni se pierde ni cambia nada: " + JSON.stringify(resultado.dif));
+    assert.equal(resultado.vieja, 1, "la del plan antiguo sigue ahí");
+    assert.equal(resultado.nueva, 1);
+    assert.equal(resultado.toca, "B", "y la rotación sigue contando solo las A/B");
+  });
+
   test("no deja errores en consola", () => {
     assert.deepEqual(app.errores, []);
   });
