@@ -87,6 +87,7 @@ describe("Decimales con coma", () => {
   test("la proteína de un alimento admite 3,9", async () => {
     await app.pagina.click('[data-screen="comida"]');
     await app.pagina.waitForSelector("#screen-comida.active");
+    await app.pagina.click("#screen-comida details summary");   // "Apuntar algo más"
     await app.pagina.click("#btnNuevoAlimento");
     await app.pagina.waitForTimeout(200);
     await app.pagina.fill("#alNombre", "Yogur de prueba");

@@ -55,9 +55,9 @@ async function sembrarSesiones(pagina, sesiones) {
       Datos.registrarSesion(
         {
           fecha: s.fecha,
-          nombre: s.nombre || "EMPUJE",
-          diaKey: s.diaKey || "martes",
-          modo: "normal",
+          nombre: s.nombre || "SESIÓN A",
+          diaKey: s.diaKey || "A",
+          modo: s.modo || "ab",
           ejercicios: s.ejercicios.length,
           series: s.ejercicios.reduce((t, e) => t + e.series.length, 0),
           rapida: false,
@@ -78,6 +78,13 @@ async function sembrarPesajes(pagina, pesajes) {
   await pagina.waitForTimeout(400);
 }
 
+/* Saca a la app de las dos primeras semanas (una serie menos por ejercicio),
+   para probar el plan completo. */
+async function sinAdaptacion(pagina, inicio) {
+  await pagina.evaluate((f) => { state.ab = { inicio: f }; }, inicio || "2026-01-05");
+  await pagina.waitForTimeout(150);
+}
+
 // Completa todas las series de un ejercicio de la sesión en curso.
 async function completarEjercicio(pagina, indice, peso, repes) {
   const checks = await pagina.$$(`.chk[data-ex="${indice}"]`);
@@ -92,4 +99,4 @@ async function completarEjercicio(pagina, indice, peso, repes) {
   }
 }
 
-module.exports = { abrirApp, sembrarSesiones, sembrarPesajes, completarEjercicio };
+module.exports = { abrirApp, sembrarSesiones, sembrarPesajes, completarEjercicio, sinAdaptacion };

@@ -4,6 +4,12 @@ Web personal de una sola pantalla para llevar la rutina de gym, las sesiones,
 el progreso y la comida. Pensada para abrirse en el móvil, dentro del gym,
 con una sola mano.
 
+## La rutina
+
+Dos sesiones de cuerpo completo, **A y B**, que se alternan sin días fijos: toca la que no hiciste la última vez y se entrena el día que se puede. Tres a la semana es el plan; con dos, cada músculo sigue cayendo dos veces.
+
+No hay días de descanso que bloqueen nada ni modo de obra: si una semana solo salen dos sesiones, salen dos. Las dos primeras semanas van con **una serie menos** en cada ejercicio, para no abandonar el plan nuevo en quince días.
+
 ## Qué es
 
 Sin backend, sin cuentas, sin build y sin dependencias externas. Todo funciona abriendo la página; los datos viven en el móvil.
@@ -28,7 +34,7 @@ tests/                    pruebas de extremo a extremo
 npm ci                       # solo eslint y playwright
 npx playwright install chromium
 npm run serve                # http://localhost:8080
-npm test                     # 128 pruebas sobre un navegador real
+npm test                     # 183 pruebas sobre un navegador real
 npm run lint
 ```
 
@@ -85,18 +91,24 @@ Abre `index.html` directamente en el navegador. Funciona igual, pero sin "Añadi
 
 ## Pantallas
 
-1. **HOY** — qué toca hoy, **cómo va la semana** (los siete días de un vistazo: lo hecho, lo que queda y lo que se dejó atrás, con el nombre de la sesión que falta), horario del gym del día, botón para empezar sesión, opción de entrenar otra sesión (para cuando el domingo no cuadra o recuperas un día), selector NORMAL/OBRA, peso actual con pesaje semanal en línea, proteína del día de un vistazo, aviso de semana de descarga y, por la noche, el checklist de mañana si al día siguiente toca gym.
+1. **HOY** — qué sesión toca (A o B) con su duración estimada, **cómo va la semana** (x de 3, los siete días con la letra de lo que hiciste y la media de las últimas 4 semanas), horario del gym, botón para empezar, opción de hacer la otra, peso actual con pesaje semanal en línea, las cuatro comidas del día de un vistazo, aviso de descarga, aviso de que toca medirse y, por la noche, el checklist de mañana (con un "mañana no voy" que lo calla hasta el día siguiente).
 
-   Antes del 22 de septiembre muestra la cuenta atrás y el calendario de arranque, pero **funcionando**: puedes marcar cada hito, registrar el peso inicial, marcar la foto del día 1 y hacer las sesiones suaves del 15 y el 16.
-2. **SESIÓN** — calentamiento con los pesos de aproximación ya calculados, cada serie pre-sugerida según la doble progresión (un toque al check y queda registrada), últimas cargas a la vista, tiempo que llevas dentro, temporizador de descanso automático (aguanta si recargas la página), técnica de cada ejercicio, marca de puntos débiles, añadir/quitar series, **cambiar o saltar un ejercicio** (gym lleno, algo que duele), **nota de la sesión**, modo rápido (avisando de qué se queda fuera) y descartar sesión. La pantalla no se apaga mientras entrenas, y si el móvil cierra la pestaña (en el iPhone pasa en cuanto abres otra app) al volver entras directamente en la sesión, no en el inicio.
-3. **PROGRESO** — resumen (sesiones, media semanal, carga movida, ritmo real de peso), gráfica de peso corporal con objetivo y aviso automático de "come más" si en 2 semanas no subes, volumen por semana, récords personales, carga por ejercicio, historial de sesiones **abrible y corregible**, medidas con gráfica de evolución, foto mensual, recordatorios al calendario y copia de seguridad.
-4. **COMIDA** — contador de proteína del día (y de **ayer**, porque la cena se apunta al día siguiente más veces de las que uno admite), **los últimos 7 días** con la media y los días que llegaste al objetivo, catálogo de productos reales del Mercadona con raciones concretas (buscable y con lo que más repites arriba), corrección de cualquier valor con el de tu etiqueta, alimentos propios, menús guardados y lista de la compra con botón de copiar para WhatsApp.
+   Antes del 22 de septiembre muestra la cuenta atrás y el calendario de arranque, pero **funcionando**: puedes marcar cada hito, registrar el peso inicial y marcar la foto del día 1.
+2. **SESIÓN** — calentamiento con los pesos de aproximación ya calculados, cada serie pre-sugerida según la doble progresión (un toque al check y queda registrada), **superseries en un solo bloque** (una serie de cada, el descanso al terminar la pareja), pesos de inicio la primera vez, últimas cargas a la vista, recordatorio de parar en el tope en los pesados, temporizador de descanso automático (aguanta si recargas la página), técnica con **qué tienes que notar**, añadir/quitar series, **cambiar o saltar un ejercicio** (con confirmación y deshacer), nota de la sesión, modo rápido (los 4 primeros bloques) y descartar sesión. La pantalla no se apaga mientras entrenas, y si el móvil cierra la pestaña al volver entras directamente en la sesión.
+3. **PROGRESO** — resumen (sesiones, media semanal, carga movida, ritmo real de peso), **series por músculo a la semana frente a lo que toca**, gráfica de peso corporal con objetivo y aviso de "come más" si en 2 semanas no subes, volumen por semana, récords personales, carga por ejercicio, historial **abrible y corregible**, **medidas completas** (13 puntos, los brazos y los muslos por los dos lados) con % de grasa, masa magra, hombros ÷ cintura y los dos objetivos al lado, foto mensual, recordatorios al calendario y copia de seguridad.
+4. **COMIDA** — las **cuatro comidas del día**, una por toque: batido, comida, merienda y cena, con lo que lleva cada una y lo que suma. Debajo, los últimos 7 días, y plegado el catálogo del Mercadona para el día que te sales del plan. También se puede marcar lo de **ayer**, porque la cena se apunta al día siguiente más veces de las que uno admite.
 5. **GUÍA** — técnica, progresión, suplementos, sueño, alcohol, qué hacer cuando algo falla, qué esperar mes a mes, lo que no hago.
-6. **CHECK** — checklist de la noche anterior a un día de gym.
+6. **CHECK** — checklist de la noche de antes.
+
+## Sesiones que se quedan abiertas
+
+En 8 de 13 sesiones de octubre y noviembre se olvidó pulsar "terminar": una se quedó abierta 10.661 minutos y dos se perdieron. Ahora cada serie marcada guarda su hora, y al volver a la web una sesión parada **más de 3 horas** se cierra sola con lo que hubiera hecho (o se descarta si no había nada). La duración que se guarda es hasta la última serie más 5 minutos, no hasta que te acuerdas de pulsar el botón, y en el resumen no cuentan las de más de 4 horas.
 
 ## Datos
 
-Todo el contenido (rutinas, técnica, comida, suplementos, sueño...) viene directamente de tus notas (`rutina-gym.md`, `guia-completa-gym.md`, `spec-web.md`) y vive en `js/datos.js`, separado de la lógica. Si cambias de rutina, se edita ahí: son objetos con nombre (`RUTINA_NORMAL`, `RUTINA_OBRA`, `ALIMENTOS`, `TECNICA`...) y nada más hay que tocar.
+Todo el contenido (rutinas, técnica, comida, suplementos, sueño...) viene directamente de tus notas (`rutina-gym.md`, `guia-completa-gym.md`, `spec-web.md`) y vive en `js/datos.js`, separado de la lógica. Si cambias de rutina, se edita ahí: son objetos con nombre (`RUTINA_AB`, `ALIMENTOS`, `TECNICA`, `MEDIDAS_CAMPOS`...) y nada más hay que tocar.
+
+Los **ids de los ejercicios no se cambian nunca**, aunque cambie el nombre: son la memoria. `dominadas` es donde está apuntado el jalón y `remo_barra` el remo en máquina, así que el historial y la "última vez" siguen funcionando. Los ejercicios que salen de la rutina se quedan en `EJERCICIOS_FUERA`, para el historial y para poder volver a elegirlos al cambiar uno.
 
 ## Cómo se guardan los datos
 
@@ -110,9 +122,13 @@ Además pide al navegador almacenamiento persistente (`navigator.storage.persist
 
 ## Objetivos
 
-Los 130 g de proteína, las 2900 kcal y los 74 kg de peso objetivo se editan desde PROGRESO, sin tocar código: a 74 kg no tocan los mismos gramos que a 66. Debajo se ve a cuántos **gramos por kilo** equivale tu objetivo con tu peso actual (para ganar músculo se suele apuntar a 1,6-2,2), así el número se puede juzgar en vez de arrastrarlo. El perfil de `js/datos.js` es solo el punto de partida.
+Los 135 g de proteína, las 3000 kcal y los 72 kg de peso objetivo se editan desde PROGRESO, sin tocar código: a 72 kg no tocan los mismos gramos que a 66. Debajo se ve a cuántos **gramos por kilo** equivale tu objetivo con tu peso actual (para ganar músculo se suele apuntar a 1,6-2,2), así el número se puede juzgar en vez de arrastrarlo. El perfil de `js/datos.js` es solo el punto de partida.
 
-## Los alimentos
+## La comida
+
+Lo que se usa es la lista de las cuatro comidas del día: un toque por comida y se acabó. Las cuentas (48 g y 870 kcal el batido, 138 g y 3000 kcal el día entero) son del plan y aproximadas a propósito — no hay que pesar nada, y lo que manda es la báscula. Cada comida marcada se guarda como una fila normal, así que el contador, los últimos 7 días y la copia de seguridad funcionan igual que antes.
+
+Debajo, plegado, sigue el catálogo de siempre para el día que te sales del plan:
 
 El catálogo son productos que se compran en el Mercadona, con raciones de verdad (una lata escurrida, un vaso de 250 ml, 150 g de pechuga) en vez de "100 g" de algo abstracto. Los valores son orientativos por ración: las recetas cambian y cada formato trae lo suyo, así que **cualquier valor se corrige con el de tu etiqueta** tocando el lápiz, y esa corrección se guarda como tuya para siempre. Lo que compras y no está, se añade como alimento fijo.
 
@@ -130,13 +146,13 @@ Apuntar 400 kg en vez de 40 pasa, y sin poder arreglarlo ese error envenena el r
 
 ## Semana de descarga
 
-A las 8 semanas la web avisa, y puede **aplicarla**: durante 7 días las sesiones vienen con la mitad de las series y el peso al 65%, y no se sube carga aunque llegues al tope del rango — una semana suave no es motivo para progresar.
+A las 8 semanas desde la última (o desde que empezó la rotación) la web avisa, y puede **aplicarla**: durante 7 días las sesiones vienen con la mitad de las series y el peso al 65%, y no se sube carga aunque llegues al tope del rango — una semana suave no es motivo para progresar.
 
 ## Avisos
 
 Una web sin servidor no puede notificarte nada con el móvil guardado, así que no se simula:
 
-- **Calendario (.ics)** — desde PROGRESO se descargan tus entrenos, el recordatorio de preparar la mochila la noche antes, el pesaje del domingo y la foto mensual, cada uno con su alarma. Los avisos los da el calendario del móvil, que sí funciona siempre.
+- **Calendario (.ics)** — desde PROGRESO se descargan el pesaje del lunes por la mañana, la foto mensual y el aviso de las medidas de febrero, cada uno con su alarma. Los entrenos ya no van al calendario: sin días fijos, un aviso que salta un día que no vas solo enseña a ignorarlo.
 - **Fin del descanso** — si sales de la web mientras descansas entre series, puede avisarte al terminar la cuenta atrás (permiso opcional).
 
 ## Diseño

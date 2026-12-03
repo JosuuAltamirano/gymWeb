@@ -38,9 +38,10 @@ const Avisos = {
 
   /* ---------- Calendario ---------- */
 
-  // Genera el .ics con la rutina, el pesaje y la foto mensual.
-  generarCalendario(modo){
-    const rutina = modo === "obra" ? RUTINA_OBRA : RUTINA_NORMAL;
+  /* El .ics ya no lleva los entrenos: no hay días fijos que meter en el
+     calendario, y un aviso que salta un día que no vas enseña a ignorarlo.
+     Quedan los que sí tienen fecha: pesarse, la foto y las medidas. */
+  generarCalendario(){
     const lineas = [
       "BEGIN:VCALENDAR",
       "VERSION:2.0",
@@ -50,54 +51,35 @@ const Avisos = {
       "X-WR-CALNAME:Mi Gym"
     ];
 
-    DIAS_ORDEN.forEach(diaKey=>{
-      const dia = rutina.dias[diaKey];
-      if(!dia || !dia.ejercicios || !dia.ejercicios.length || !dia.hora) return;
-
-      lineas.push(...this._evento({
-        uid: "entreno-" + diaKey,
-        titulo: dia.nombre,
-        descripcion: dia.ejercicios.map(e=> `${e.nombre} ${e.series}x${e.repes}`).join("\\n"),
-        diaKey,
-        hora: dia.hora,
-        minutos: 80,
-        regla: "FREQ=WEEKLY;BYDAY=" + this._byday(diaKey),
-        avisoMin: 15
-      }));
-
-      // La noche antes: dejarlo todo listo, que por la mañana no se decide.
-      const vispera = DIAS_ORDEN[(DIAS_ORDEN.indexOf(diaKey) + 6) % 7];
-      lineas.push(...this._evento({
-        uid: "checklist-" + diaKey,
-        titulo: "Preparar gym: " + dia.nombre,
-        descripcion: CHECKLIST_ITEMS.map(i=> i.txt).join("\\n"),
-        diaKey: vispera,
-        hora: "21:30",
-        minutos: 10,
-        regla: "FREQ=WEEKLY;BYDAY=" + this._byday(vispera),
-        avisoMin: 0
-      }));
-    });
-
     lineas.push(...this._evento({
       uid: "pesaje",
       titulo: "Pesarte",
       descripcion: "En ayunas, después de mear. Mismo día y misma hora siempre.",
-      diaKey: "domingo",
+      diaKey: "lunes",
       hora: "08:30",
       minutos: 10,
-      regla: "FREQ=WEEKLY;BYDAY=SU",
+      regla: "FREQ=WEEKLY;BYDAY=MO",
       avisoMin: 0
     }));
 
     lineas.push(...this._evento({
       uid: "foto",
       titulo: "Foto de progreso",
-      descripcion: "Frente y perfil. Misma luz, mismo sitio, misma hora.",
+      descripcion: "De frente, de perfil y de espalda, con la misma luz.",
       diaKey: "domingo",
       hora: "09:00",
       minutos: 10,
       regla: "FREQ=MONTHLY;BYMONTHDAY=1",
+      avisoMin: 0
+    }));
+
+    lineas.push(...this._evento({
+      uid: "medidas-2027-02-15",
+      titulo: "Medidas y fotos",
+      descripcion: "Las 13 medidas y las fotos. En ayunas y sin entrenar ese día.",
+      fecha: "2027-02-15",
+      hora: "10:00",
+      minutos: 30,
       avisoMin: 0
     }));
 
@@ -121,25 +103,34 @@ const Avisos = {
     return d;
   },
 
+  // Un día concreto del calendario, para los avisos de una sola vez.
+  _enFecha(iso, hora){
+    const [a, m, d] = iso.split("-").map(Number);
+    const [h, min] = hora.split(":").map(Number);
+    return new Date(a, m-1, d, h, min, 0, 0);
+  },
+
   _sello(fecha){
     const p = n=> String(n).padStart(2,"0");
     return fecha.getFullYear() + p(fecha.getMonth()+1) + p(fecha.getDate()) +
       "T" + p(fecha.getHours()) + p(fecha.getMinutes()) + "00";
   },
 
-  _evento({uid, titulo, descripcion, diaKey, hora, minutos, regla, avisoMin}){
-    const inicio = this._proximoDia(diaKey, hora);
+  _evento({uid, titulo, descripcion, diaKey, fecha, hora, minutos, regla, avisoMin}){
+    const inicio = fecha ? this._enFecha(fecha, hora) : this._proximoDia(diaKey, hora);
     const fin = new Date(inicio.getTime() + minutos*60000);
     const lineas = [
       "BEGIN:VEVENT",
       "UID:" + uid + "@migym",
       "DTSTAMP:" + this._sello(new Date()) + "Z",
       "DTSTART:" + this._sello(inicio),
-      "DTEND:" + this._sello(fin),
-      "RRULE:" + regla,
+      "DTEND:" + this._sello(fin)
+    ];
+    if(regla) lineas.push("RRULE:" + regla);
+    lineas.push(
       "SUMMARY:" + titulo,
       "DESCRIPTION:" + descripcion
-    ];
+    );
     if(avisoMin !== null && avisoMin !== undefined){
       lineas.push(
         "BEGIN:VALARM",
@@ -153,8 +144,8 @@ const Avisos = {
     return lineas;
   },
 
-  descargarCalendario(modo){
-    const texto = this.generarCalendario(modo);
+  descargarCalendario(){
+    const texto = this.generarCalendario();
     const blob = new Blob([texto], {type:"text/calendar;charset=utf-8"});
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");

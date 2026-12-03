@@ -47,7 +47,7 @@ describe("Base de datos", () => {
     assert.equal(estado.sesiones, 2, "dos fechas distintas = dos sesiones");
     assert.equal(estado.series, 3);
     assert.equal(estado.pesajes, 2);
-    assert.equal(estado.medidas, 1);
+    assert.equal(estado.medidas, 2, "la medida antigua y la inicial que trae la app");
     assert.deepEqual(estado.sugerencia, { desde: 40, hasta: 42.5 });
   });
 

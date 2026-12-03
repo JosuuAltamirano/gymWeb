@@ -41,10 +41,10 @@ describe("Días de arranque", () => {
   test("permite hacer las sesiones suaves del 15 y el 16", async () => {
     await app.pagina.click("#btnOtraSesion");
     await app.pagina.waitForTimeout(200);
-    await app.pagina.click('[data-sesion="martes"]');
+    await app.pagina.click('[data-sesion="B"]');
     await app.pagina.waitForTimeout(300);
     const sesion = await app.pagina.textContent("#screen-sesion");
-    assert.match(sesion, /EMPUJE/);
+    assert.match(sesion, /SESIÓN B/);
   });
 
   test("no deja errores en consola", () => {

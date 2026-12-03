@@ -1,5 +1,6 @@
 /* El calendario es la única vía real de que el móvil te avise con la web
-   cerrada, así que el .ics tiene que salir bien formado. */
+   cerrada. Ya no lleva los entrenos: sin días fijos, un aviso que salta un
+   día que no vas solo enseña a ignorarlo. */
 
 const { test, describe, before, after } = require("node:test");
 const assert = require("node:assert");
@@ -9,8 +10,8 @@ describe("Avisos", () => {
   let app, ics;
 
   before(async () => {
-    app = await abrirApp("2026-11-24T09:00:00");
-    ics = await app.pagina.evaluate(() => Avisos.generarCalendario("normal"));
+    app = await abrirApp("2026-12-03T09:00:00");
+    ics = await app.pagina.evaluate(() => Avisos.generarCalendario());
   });
   after(async () => { await app.cerrar(); });
 
@@ -22,43 +23,35 @@ describe("Avisos", () => {
     assert.equal(abre, cierra, "todos los eventos cerrados");
   });
 
-  test("incluye los cuatro entrenos de la semana normal", () => {
-    ["PIERNA A", "EMPUJE", "PIERNA B", "TIRÓN"].forEach((nombre) => {
-      assert.ok(ics.includes("SUMMARY:" + nombre), "falta " + nombre);
+  test("ya no mete entrenos en días fijos", () => {
+    ["PIERNA A", "EMPUJE", "TIRÓN", "SESIÓN A", "SESIÓN B", "Preparar gym"].forEach((nombre) => {
+      assert.ok(!ics.includes("SUMMARY:" + nombre), "sobra " + nombre);
     });
   });
 
-  test("cada entreno se repite en su día de la semana", () => {
-    assert.match(ics, /RRULE:FREQ=WEEKLY;BYDAY=MO/);
-    assert.match(ics, /RRULE:FREQ=WEEKLY;BYDAY=TU/);
-    assert.match(ics, /RRULE:FREQ=WEEKLY;BYDAY=TH/);
-    assert.match(ics, /RRULE:FREQ=WEEKLY;BYDAY=SU/);
-  });
-
-  test("recuerda preparar la mochila la noche antes", () => {
-    assert.match(ics, /SUMMARY:Preparar gym: PIERNA A/);
-    // El lunes se entrena, así que el aviso cae el domingo por la noche.
-    const bloque = ics.split("SUMMARY:Preparar gym: PIERNA A")[0];
-    assert.match(bloque.slice(-400), /BYDAY=SU/);
-  });
-
-  test("incluye pesaje semanal y foto mensual", () => {
+  test("el pesaje es el lunes por la mañana", () => {
     assert.match(ics, /SUMMARY:Pesarte/);
+    const bloque = ics.split("SUMMARY:Pesarte")[0];
+    assert.match(bloque.slice(-400), /RRULE:FREQ=WEEKLY;BYDAY=MO/);
+    assert.match(bloque.slice(-400), /T083000/);
+  });
+
+  test("la foto sigue siendo mensual", () => {
     assert.match(ics, /SUMMARY:Foto de progreso/);
     assert.match(ics, /RRULE:FREQ=MONTHLY;BYMONTHDAY=1/);
+  });
+
+  test("y hay un aviso único para las medidas de febrero", () => {
+    assert.match(ics, /SUMMARY:Medidas y fotos/);
+    const bloque = ics.split("SUMMARY:Medidas y fotos")[0];
+    assert.match(bloque.slice(-300), /DTSTART:20270215T100000/);
+    assert.ok(!bloque.slice(-300).includes("RRULE"), "no se repite");
   });
 
   test("cada evento lleva su alarma", () => {
     const eventos = (ics.match(/BEGIN:VEVENT/g) || []).length;
     const alarmas = (ics.match(/BEGIN:VALARM/g) || []).length;
     assert.equal(alarmas, eventos);
-  });
-
-  test("la semana de obra exporta solo sus dos días", async () => {
-    const obra = await app.pagina.evaluate(() => Avisos.generarCalendario("obra"));
-    assert.ok(obra.includes("SUMMARY:TORSO COMPLETO"));
-    assert.ok(obra.includes("SUMMARY:PIERNA COMPLETA"));
-    assert.ok(!obra.includes("SUMMARY:EMPUJE"));
   });
 
   test("no deja errores en consola", () => {
